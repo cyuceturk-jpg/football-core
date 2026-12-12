@@ -9,7 +9,7 @@ değiştirir (JS yoksa varsayılan dil görünür; yazdırma görünen dili basa
 
 Kullanım:
     futbol-report my_clip                        # klibin en yeni koşusu -> runs/<koşu>/match_report.html
-    futbol-report runs/<koşu> --lang en
+    futbol-report runs/<koşu> --lang en --measured measured.json   # accuracy json optional
 UYARI: veri yayın görüntüsünden (yalnız Ar-Ge); metre değerleri YAKLAŞIKTIR, "iz" bir oyuncu değildir.
 """
 
@@ -35,8 +35,15 @@ MIN_TRACK_S = 10.0     # tabloya girecek en kısa iz
 ACCENT = {0: "#2f6fdb", 1: "#d9480f"}
 TEAM_ID = {0: "A", 1: "B"}
 
-# Sabit ölçümler (docs/13, 35 etiketli kare, small-768 + sabit aday düzeltmesi, 11.12.2026).
-MEASURED = {"ball_wrong": 2, "ball_total": 35, "ball_found": 30}
+MEASURED_KEYS = ("ball_wrong", "ball_total", "ball_found")
+
+
+def load_measured(path: Path | None) -> dict[str, int] | None:
+    """Reads accuracy numbers from a json file ({"ball_wrong", "ball_total", "ball_found"}); None if absent or incomplete."""
+    if path is None or not Path(path).exists():
+        return None
+    m = json.loads(Path(path).read_text(encoding="utf-8"))
+    return {k: int(m[k]) for k in MEASURED_KEYS} if all(k in m for k in MEASURED_KEYS) and m["ball_total"] > 0 else None
 
 # --------------------------------------------------------------------------------------- metinler
 TEXT: dict[str, dict[str, str]] = {
@@ -60,7 +67,8 @@ TEXT: dict[str, dict[str, str]] = {
         "table_note": "{shown} iz gösteriliyor (≥ {min} sn). Hakem ve kaleci ('diğer') {other} iz tabloda yok. "
                       "Mesafe ve hız kamera hareketi + elle girilen homografiye dayanır (yaklaşık).",
         "sprint_def": "Sprint: ≥ {v} km/s ve ≥ {s} sn.",
-        "lim_ball": "Top: hattın seçtiği top, 35 etiketli karede %{wrong} yanlış ({w}/{n}); {f}/{n} doğru, kalanı boş. "
+        "lim_ball_none": "Top: doğruluk ölçülmedi (ölçüm dosyası verilmedi). Pas ve sahiplik topun görülmediği anlarda eksik kalır.",
+        "lim_ball": "Top: hattın seçtiği top, {n} etiketli karede %{wrong} yanlış ({w}/{n}); {f}/{n} doğru, kalanı boş. "
                     "Pas ve sahiplik topun görülmediği anlarda eksik kalır.",
         "lim_h": "Homografi (saha metresi): kamera hareketiyle taşınan, elle girilen noktalar. Anahtar karelerde "
                  "kayma medyan {med} m, en çok {mx} m. Mesafe ve ısı haritası yaklaşıktır.",
@@ -91,7 +99,8 @@ TEXT: dict[str, dict[str, str]] = {
         "table_note": "{shown} tracks shown (≥ {min} s). {other} referee/goalkeeper ('other') tracks are not listed. "
                       "Distance and speed rely on camera motion plus hand-set homography (approximate).",
         "sprint_def": "Sprint: ≥ {v} km/h for ≥ {s} s.",
-        "lim_ball": "Ball: pipeline ball is wrong in {wrong}% of 35 labelled frames ({w}/{n}); {f}/{n} correct, the rest empty. "
+        "lim_ball_none": "Ball: accuracy not measured (no measurement file given). Passes and possession are missing when the ball is not seen.",
+        "lim_ball": "Ball: pipeline ball is wrong in {wrong}% of {n} labelled frames ({w}/{n}); {f}/{n} correct, the rest empty. "
                     "Passes and possession are missing when the ball is not seen.",
         "lim_h": "Homography (pitch metres): hand-set points carried along by camera motion. At keyframes the drift "
                  "is {med} m median, {mx} m max. Distance and heat maps are approximate.",
@@ -395,7 +404,7 @@ td,th{padding:1.5px 5px}.limits ul{columns:2}}
 """
 
 
-def render(d: dict[str, Any], run: Path, default_lang: str, clip: str) -> str:
+def render(d: dict[str, Any], run: Path, default_lang: str, clip: str, measured: dict[str, int] | None = None) -> str:
     rep, rows = d["rep"], d["rows"]
     src = rep["source"]
     wts = rep.get("config", {}).get("detector", {}).get("weights")
@@ -449,10 +458,12 @@ def render(d: dict[str, Any], run: Path, default_lang: str, clip: str) -> str:
         f'<figure style="margin:0"><img class="heat" alt="heat" src="{heat_png(d["heat"][t], ACCENT[t])}"/>'
         f'<figcaption class="cap">{T("heat_cap", t=TEAM_ID[t])}</figcaption></figure>' for t in (0, 1))
 
-    wrong_pct = 100 * MEASURED["ball_wrong"] / MEASURED["ball_total"]
-    limits = [T("lim_ball", wrong=round(wrong_pct), w=MEASURED["ball_wrong"], n=MEASURED["ball_total"], f=MEASURED["ball_found"]),
+    m = measured
+    ball_limit = (T("lim_ball", wrong=round(100 * m["ball_wrong"] / m["ball_total"]), w=m["ball_wrong"], n=m["ball_total"], f=m["ball_found"])
+                  if m else T("lim_ball_none"))
+    limits = [ball_limit,
               (T("lim_h", med=d["drift_med"], mx=d["drift_max"]) if d["drift_med"] is not None else ""),
-              T("lim_track"), T("lim_team"), T("lim_pass"), T("lim_gt"), T("lim_data")]
+              T("lim_track"), T("lim_team"), T("lim_pass"), (T("lim_gt") if m else ""), T("lim_data")]
     dur = rep.get("video_s", d["n_frames"] / d["fps"])
     meta = [("clip", clip), ("duration", f"{dur:.0f} s"), ("resolution", f'{src["width"]}×{src["height"]} @ {src["fps"]:.0f}'),
             ("model", model), ("generated", __import__("time").strftime("%Y-%m-%d"))]
@@ -474,12 +485,13 @@ def render(d: dict[str, Any], run: Path, default_lang: str, clip: str) -> str:
 <footer>futbol-report · {html.escape(run.name)}</footer></div></body></html>"""
 
 
-def build_report(run: Path, out: Path | None = None, lang: str = "tr", points: Path | None = None) -> Path:
+def build_report(run: Path, out: Path | None = None, lang: str = "tr", points: Path | None = None,
+                 measured: Path | None = None) -> Path:
     ensure_analysis(run, points)
     d = collect(run)
     clip = Path(d["rep"]["video"]).stem
     out = out or run / "match_report.html"
-    out.write_text(render(d, run, lang, clip), encoding="utf-8")
+    out.write_text(render(d, run, lang, clip, load_measured(measured)), encoding="utf-8")
     return out
 
 
@@ -489,9 +501,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--lang", choices=LANGS, default="tr")
     p.add_argument("--out", type=Path)
     p.add_argument("--points", type=Path, help="homografi noktaları (varsayılan configs/homography/<klip>.yaml)")
+    p.add_argument("--measured", type=Path, help='json with {"ball_wrong", "ball_total", "ball_found"}; omitted: "not measured"')
     a = p.parse_args(argv)
     run = find_run(a.clip)
-    print(build_report(run, a.out, a.lang, a.points))
+    print(build_report(run, a.out, a.lang, a.points, a.measured))
 
 
 if __name__ == "__main__":

@@ -1,7 +1,9 @@
 """Maç raporu yardımcıları (report.py)."""
+import json
+
 import numpy as np
 
-from futbol.report import SPRINT_MS, T, TEXT, _sprints, num
+from futbol.report import SPRINT_MS, T, TEXT, _sprints, load_measured, num
 
 
 def test_sprint_counts_only_long_fast_runs():
@@ -23,3 +25,15 @@ def test_texts_are_in_one_dictionary_for_both_languages():
     assert 'class="tr"' in html_ and 'class="en"' in html_
     assert num(12.34, 1, "tr") == "12,3" and num(12.34, 1, "en") == "12.3"
     assert "0,4" in T("lim_h", med=0.4, mx=3.5) and "0.4" in T("lim_h", med=0.4, mx=3.5)
+
+
+def test_measured_is_read_from_json_or_reported_as_not_measured(tmp_path):
+    assert load_measured(None) is None and load_measured(tmp_path / "missing.json") is None
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"ball_wrong": 1}))
+    assert load_measured(bad) is None                      # incomplete file counts as not measured
+    ok = tmp_path / "m.json"
+    ok.write_text(json.dumps({"ball_wrong": 3, "ball_total": 50, "ball_found": 40}))
+    assert load_measured(ok) == {"ball_wrong": 3, "ball_total": 50, "ball_found": 40}
+    assert "6%" in T("lim_ball", wrong=6, w=3, n=50, f=40) and "50" in T("lim_ball", wrong=6, w=3, n=50, f=40)
+    assert "not measured" in T("lim_ball_none")

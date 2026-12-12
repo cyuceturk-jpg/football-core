@@ -17,7 +17,10 @@ software; each is used under its own licence. Versions are the ones pinned or te
 
 ## FFmpeg inside the binary wheels
 
-<TO VERIFY: see the PyAV / FFmpeg licence report before the first release.>
+PyAV and OpenCV wheels bundle FFmpeg, which may include libx264 (GPL). futbol-core does not
+distribute any wheel or binary: you install them from PyPI, under their own terms. Only the
+source code here (Apache-2.0) is distributed. If you redistribute a build, check the licence of
+the FFmpeg inside your wheels.
 
 ## Design reference
 
