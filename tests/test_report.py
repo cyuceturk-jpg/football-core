@@ -1,0 +1,25 @@
+"""Maç raporu yardımcıları (report.py)."""
+import numpy as np
+
+from futbol.report import SPRINT_MS, T, TEXT, _sprints, num
+
+
+def test_sprint_counts_only_long_fast_runs():
+    fps = 25.0
+    t = np.arange(0, 12, 1 / fps)
+    x = np.zeros_like(t)
+    fast = (t >= 2) & (t < 4.5)                 # 2,5 sn boyunca 8 m/s
+    x = np.cumsum(np.where(fast, 8.0 / fps, 1.0 / fps))
+    n, dist = _sprints(t, np.c_[x, np.zeros_like(x)], fps)
+    assert n == 1 and 14 < dist < 22
+    blip = np.cumsum(np.where((t >= 2) & (t < 2.4), 8.0 / fps, 1.0 / fps))   # 0,4 sn: sprint sayılmaz
+    assert _sprints(t, np.c_[blip, np.zeros_like(blip)], fps)[0] == 0
+    assert SPRINT_MS * 3.6 > 25
+
+
+def test_texts_are_in_one_dictionary_for_both_languages():
+    assert set(TEXT["tr"]) == set(TEXT["en"])      # her anahtar iki dilde de var
+    html_ = T("poss_cov", cov=63, n=470)
+    assert 'class="tr"' in html_ and 'class="en"' in html_
+    assert num(12.34, 1, "tr") == "12,3" and num(12.34, 1, "en") == "12.3"
+    assert "0,4" in T("lim_h", med=0.4, mx=3.5) and "0.4" in T("lim_h", med=0.4, mx=3.5)

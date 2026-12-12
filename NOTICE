@@ -1,0 +1,9 @@
+futbol-core
+Copyright 2026 futbol-core contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes ideas from Roboflow "sports" (MIT License,
+Copyright (c) 2024 Roboflow, https://github.com/roboflow/sports): the team
+classifier in src/futbol/team.py follows its fit/predict structure. No code
+was copied. See THIRD_PARTY.md for dependency licences.

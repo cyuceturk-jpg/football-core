@@ -1,0 +1,49 @@
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+
+# Big or private data: videos, models, outputs, labels
+data/
+runs/
+models/
+third_party/
+_to_delete/
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.webm
+*.jpg
+*.jpeg
+labels/
+*.cvat.xml
+
+# Weights and checkpoints
+*.pt
+*.pth
+*.onnx
+*.engine
+*.mlpackage
+*.safetensors
+*.ckpt
+*.bin
+*.zip
+*.whl
+
+# Secrets and local config
+.env
+.env.*
+*.key
+*.pem
+*.local.yaml
+.claude/
+
+# Caches and editor files
+.DS_Store
+.ipynb_checkpoints/
+.mypy_cache/
+.ruff_cache/
+.vscode/
+.idea/
