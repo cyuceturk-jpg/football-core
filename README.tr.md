@@ -6,6 +6,20 @@ Tek kameralı futbol analitiği. Bir maç ya da antrenman videosunu okur; kare b
 
 Hat: RF-DETR tespiti → BoT-SORT takibi → kamera hareketi → forma renginden takım ayrımı → top aşaması → elle girilen homografi ile saha metresi → istatistik.
 
+## Demo
+
+Sabit panorama klibi: tespit, takip ve takımlar (solda), saha radarı (sağda) ve tek sayfalık rapor. Tüm sayılar yaklaşıktır; bkz. Bilinen sınırlar.
+
+![Önizleme ve radar](docs/media/demo.gif)
+
+![Saha radarı](docs/media/radar.gif)
+
+<img src="docs/media/report.png" alt="Tek sayfalık maç raporu" width="600">
+
+Yüz tanıma yok, oyuncu kimliği yok: oyuncular iz olarak izlenir, yalnız konum ve forma rengiyle ayrılır.
+
+Görüntü: SoccerTrack v2'den tek bir panoramik maç videosu (Scott, Uchida, Kuroda, Kim, Fujii, 2025; https://huggingface.co/datasets/atomscott/soccertrack-v2), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) lisanslı. Değişiklikler: 45 saniyelik kesit, saha alanına kırpma, tespit, takip ve istatistik üst katmanları eklendi. Yalnız video kullanıldı; veri setinin etiketleri ve kodu kullanılmadı.
+
 ## Hızlı kurulum
 
 Python 3.11+.

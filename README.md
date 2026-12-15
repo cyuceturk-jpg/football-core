@@ -6,6 +6,20 @@ Single-camera football analytics. It reads a match or training video and writes 
 
 Pipeline: RF-DETR detection → BoT-SORT tracking → camera motion → team split by shirt colour → ball stage → hand-set homography to pitch metres → stats.
 
+## Demo
+
+Fixed-panorama clip: detection, tracking and teams (left), pitch radar (right), and the one-page report. All numbers are approximate; see Known limits.
+
+![Preview and radar](docs/media/demo.gif)
+
+![Pitch radar](docs/media/radar.gif)
+
+<img src="docs/media/report.png" alt="One-page match report" width="600">
+
+No face recognition, no player identification: players are tracks, told apart by position and kit colour only.
+
+Footage: one panoramic match video from SoccerTrack v2 (Scott, Uchida, Kuroda, Kim, Fujii, 2025; https://huggingface.co/datasets/atomscott/soccertrack-v2), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes: a 45-second excerpt, cropped to the pitch area, with detection, tracking and statistics overlays added. Only the video was used; the dataset's annotations and code were not used.
+
 ## Quick start
 
 Python 3.11+.
