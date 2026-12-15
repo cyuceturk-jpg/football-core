@@ -1,10 +1,10 @@
-"""Tespit doğruluğu ölçümü: eşleştirme, precision / recall ve AP (docs/13).
+"""Detection accuracy measurement: matching, precision / recall and AP.
 
-pycocotools bağımlılığı eklememek için AP burada hesaplanır: COCO'daki gibi güvene göre sıralı,
-görüntü içinde açgözlü eşleştirme ve 101 noktalı ara değerli precision ortalaması.
+AP is computed here to avoid adding a pycocotools dependency: as in COCO, greedy matching
+within an image in order of confidence, and the mean of 101-point interpolated precision.
 
-Kutular xyxy (piksel). "Yok sayılan" (ignore) doğru etiketle eşleşen tahmin ne doğru ne yanlış
-sayılır; alt grup ölçümleri (ör. yalnız bulanık top) böyle yapılır.
+Boxes are xyxy (pixels). A prediction that matches an "ignored" ground-truth label counts as
+neither right nor wrong; subgroup measurements (e.g. blurred balls only) are done this way.
 """
 
 from __future__ import annotations
@@ -28,17 +28,17 @@ def iou_matrix(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 @dataclass
 class Match:
-    """Bir sınıfın tüm görüntülerdeki eşleştirmesi (tahminler güvene göre azalan sırada)."""
-    conf: np.ndarray            # (P,) yok sayılanlar çıkarılmış
+    """Matching of one class over all images (predictions in descending order of confidence)."""
+    conf: np.ndarray            # (P,) ignored ones removed
     tp: np.ndarray              # (P,) bool
-    pred_ref: list[tuple[str, int]]   # (görüntü, tahmin indeksi): conf ile aynı sıra
-    gt_conf: dict[str, np.ndarray]    # görüntü -> her doğru etiketi bulan tahminin güveni (-1: yok)
-    n_gt: int                   # yok sayılmayan doğru etiket sayısı
+    pred_ref: list[tuple[str, int]]   # (image, prediction index): same order as conf
+    gt_conf: dict[str, np.ndarray]    # image -> confidence of the prediction that found each label (-1: none)
+    n_gt: int                   # number of ground-truth labels that are not ignored
 
 
 def match(preds: dict[str, tuple[np.ndarray, np.ndarray]], gts: dict[str, np.ndarray],
           iou_thr: float, ignore: dict[str, np.ndarray] | None = None) -> Match:
-    """preds: görüntü -> (kutular, güvenler). gts: görüntü -> kutular."""
+    """preds: image -> (boxes, confidences). gts: image -> boxes."""
     ignore = ignore or {}
     rows: list[tuple[float, bool, str, int]] = []
     gt_conf: dict[str, np.ndarray] = {}
@@ -52,7 +52,7 @@ def match(preds: dict[str, tuple[np.ndarray, np.ndarray]], gts: dict[str, np.nda
         ious = iou_matrix(boxes, g)
         for i in np.argsort(-np.asarray(conf), kind="stable"):
             free = (found < 0) & (ious[i] >= iou_thr) if len(g) else np.zeros(0, bool)
-            # Önce yok sayılmayan etiketlerle eşleşmeyi dene.
+            # First try to match labels that are not ignored.
             cand = np.where(free & ~ig)[0]
             if not len(cand):
                 cand = np.where(free & ig)[0]
@@ -71,7 +71,7 @@ def match(preds: dict[str, tuple[np.ndarray, np.ndarray]], gts: dict[str, np.nda
 
 
 def average_precision(m: Match) -> float:
-    """101 noktalı AP (COCO). Doğru etiket yoksa nan."""
+    """101-point AP (COCO). nan if there are no ground-truth labels."""
     if m.n_gt == 0:
         return float("nan")
     if not len(m.tp):
@@ -79,7 +79,7 @@ def average_precision(m: Match) -> float:
     tp = np.cumsum(m.tp)
     recall = tp / m.n_gt
     precision = tp / np.arange(1, len(m.tp) + 1)
-    precision = np.maximum.accumulate(precision[::-1])[::-1]   # sağdan en büyük (zarf)
+    precision = np.maximum.accumulate(precision[::-1])[::-1]   # running maximum from the right (envelope)
     idx = np.searchsorted(recall, np.linspace(0, 1, 101), side="left")
     return float(np.mean([precision[i] if i < len(precision) else 0.0 for i in idx]))
 
@@ -94,7 +94,7 @@ def precision_recall(m: Match, conf_thr: float) -> dict[str, float | int]:
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
-    """Oranın %95 güven aralığı (küçük örneklem için Wilson)."""
+    """95% confidence interval of a proportion (Wilson, for small samples)."""
     if n == 0:
         return float("nan"), float("nan")
     p = k / n

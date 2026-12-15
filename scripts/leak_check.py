@@ -1,22 +1,22 @@
-"""Veri sızıntısı kontrolü: test kliplerimiz fine-tune veri setindeki maçlardan mı? (docs/10)
+"""Data-leak check: do our test clips come from matches in the fine-tuning dataset?
 
-Fine-tune veri seti (Roboflow football-players-detection, DFL Kaggle videoları) ve test kliplerimiz
-(yayın görüntüsü) aynı kaynaktan gelebilir. Aynı maçtan kare eğitimde varsa test skoru iyimser çıkar.
-Üç imza karşılaştırılır:
+The fine-tuning dataset (Roboflow football-players-detection, DFL Kaggle videos) and our test clips
+(broadcast footage) can come from the same source. If frames from the same match are in training, the test
+score comes out optimistic. Three signatures are compared:
 
-  1. Sahne (dHash, 64 bit): neredeyse aynı kare. Hamming <= 10 -> aynı sahne (kesin sızıntı).
-  2. Stadyum: saha maskesinin ÜSTÜNDEKİ bant (tribün, reklam panoları) HSV histogramı, korelasyon.
-     Stadyum aynıysa yüksek (panoların rengi/yazısı stadyuma özgü); tek başına "aynı maç" demez.
-  3. Formalar: karedeki oyuncu kutularından (veri setinde "player" etiketi) iki takımın Lab merkezi
-     (team.py fit_teams), klibin merkezleriyle eşleşme uzaklığı (iki eşleme sırasından küçüğü).
-Karar (tahmin, eşikler bu gece kendi kliplerimizle denendi, docs/10): dHash <= 10 -> "ayni_sahne";
-stadyum >= 0,85 ve forma <= 16 -> "ayni_mac_olasi"; stadyum >= 0,85 -> "ayni_stadyum"; değilse "farkli".
-Şüpheliler bir temas sayfasında (jpg) yan yana yazılır: son karar GÖZLE verilir.
+  1. Scene (dHash, 64 bit): almost the same frame. Hamming <= 10 -> same scene (a certain leak).
+  2. Stadium: HSV histogram of the band ABOVE the pitch mask (stands, advertising boards), correlation.
+     High if the stadium is the same (the colour/lettering of the boards is specific to a stadium); on its own it does not say "same match".
+  3. Kits: from the player boxes in the frame (the "player" label in the dataset), the Lab centres of the two teams
+     (team.py fit_teams), and the matching distance to the clip's centres (the smaller of the two pairings).
+Decision (a guess; the thresholds were tried on our own clips): dHash <= 10 -> "same_scene";
+stadium >= 0.85 and kit <= 16 -> "same_match_likely"; stadium >= 0.85 -> "same_stadium"; otherwise "different".
+Suspects are written side by side on a contact sheet (jpg): the final decision is made BY EYE.
 
-Kullanım:
-    python scripts/leak_check.py --dataset <COCO klasörü> --runs runs/<koşu1> runs/<koşu2> --out <klasör>
-<COCO klasörü>: Roboflow COCO dışa aktarımı (train/valid/test altlarında _annotations.coco.json) ya da
-tek klasör (_annotations.coco.json + görüntüler).
+Usage:
+    python scripts/leak_check.py --dataset <COCO folder> --runs runs/<run1> runs/<run2> --out <folder>
+<COCO folder>: a Roboflow COCO export (_annotations.coco.json under train/valid/test) or
+a single folder (_annotations.coco.json + images).
 """
 import argparse
 import glob
@@ -39,12 +39,12 @@ def dhash(rgb: np.ndarray) -> int:
 
 
 def stadium_hist(rgb: np.ndarray) -> np.ndarray | None:
-    """Sahanın üstündeki bant (tribün + panolar) için HSV histogramı."""
+    """HSV histogram of the band above the pitch (stands + boards)."""
     mask, _, k = field_mask(rgb, 320)
     rows = np.where(mask.mean(1) > 0.5)[0]
     top = int(rows[0] * k) if len(rows) else 0
     band = rgb[: max(top, 1)]
-    if top < rgb.shape[0] * 0.08:          # tribün görünmüyor (kamera aşağı bakıyor)
+    if top < rgb.shape[0] * 0.08:          # no stands visible (the camera looks down)
         return None
     hsv = cv2.cvtColor(np.ascontiguousarray(band), cv2.COLOR_RGB2HSV)
     h = cv2.calcHist([hsv], [0, 1, 2], None, [16, 4, 4], [0, 180, 0, 256, 0, 256])
@@ -86,13 +86,13 @@ def compare(s1, s2) -> dict:
           if s1["stadium"] is not None and s2["stadium"] is not None else float("nan"))
     kit = kit_distance(s1["kit"], s2["kit"])
     if ham <= 10:
-        verdict = "ayni_sahne"
+        verdict = "same_scene"
     elif st >= 0.85 and kit <= 16:
-        verdict = "ayni_mac_olasi"
+        verdict = "same_match_likely"
     elif st >= 0.85:
-        verdict = "ayni_stadyum"
+        verdict = "same_stadium"
     else:
-        verdict = "farkli"
+        verdict = "different"
     return {"hamming": ham, "stadium_corr": round(st, 3), "kit_dist": round(kit, 1), "verdict": verdict}
 
 
@@ -118,7 +118,7 @@ def load_dataset(root: Path, max_images: int | None):
 
 
 def clip_frames(run: Path, every_s: float, min_t: float = 0.0):
-    """Koşunun videosundan her every_s saniyede bir kare + o karedeki iz kutuları (orijinal piksel)."""
+    """One frame every every_s seconds from the run's video + the track boxes in that frame (original pixels)."""
     import pyarrow.parquet as pq
 
     r = json.load(open(run / "report.json"))
@@ -140,13 +140,13 @@ def main() -> None:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--every-s", type=float, default=2.0)
     p.add_argument("--max-images", type=int)
-    p.add_argument("--min-t", type=float, default=0.0, help="klipte yalnız bu saniyeden sonraki kareler")
+    p.add_argument("--min-t", type=float, default=0.0, help="only frames of the clip after this second")
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
 
     ds = [(name, signature(rgb, b), cv2.resize(rgb, (320, 180))) for name, rgb, b in
           load_dataset(a.dataset, a.max_images)]
-    print(f"veri seti: {len(ds)} kare")
+    print(f"dataset: {len(ds)} frames")
     report = {}
     for run in a.runs:
         best: dict[str, tuple] = {}
@@ -157,7 +157,7 @@ def main() -> None:
             thumb = cv2.resize(rgb, (320, 180))
             for dname, ds_sig, dthumb in ds:
                 c = compare(s, ds_sig)
-                score = (-c["hamming"] if c["verdict"] == "ayni_sahne" else 0, c["stadium_corr"] if c["stadium_corr"] == c["stadium_corr"] else -1, -c["kit_dist"])
+                score = (-c["hamming"] if c["verdict"] == "same_scene" else 0, c["stadium_corr"] if c["stadium_corr"] == c["stadium_corr"] else -1, -c["kit_dist"])
                 if dname not in best or score > best[dname][0]:
                     best[dname] = (score, c, name, thumb, dthumb)
         ranked = sorted(best.values(), key=lambda v: v[0], reverse=True)
@@ -171,10 +171,10 @@ def main() -> None:
             cv2.putText(rows[i], f"{v[1]['verdict']} ham={v[1]['hamming']} st={v[1]['stadium_corr']} kit={v[1]['kit_dist']}",
                         (5, 170), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 0), 1, cv2.LINE_AA)
         if rows:
-            cv2.imwrite(str(a.out / f"{clip_name}_eslesmeler.jpg"), cv2.cvtColor(np.vstack(rows), cv2.COLOR_RGB2BGR))
+            cv2.imwrite(str(a.out / f"{clip_name}_matches.jpg"), cv2.cvtColor(np.vstack(rows), cv2.COLOR_RGB2BGR))
         print(clip_name, counts)
     (a.out / "leak_report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
-    print("rapor:", a.out / "leak_report.json")
+    print("report:", a.out / "leak_report.json")
 
 
 if __name__ == "__main__":

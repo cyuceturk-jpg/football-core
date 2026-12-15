@@ -1,24 +1,24 @@
-"""Doğruluk ölçümü için ön-etiket: kliplerden eşit aralıklı kareler + model tahminleri (COCO 1.0, CVAT).
+"""Pre-labels for accuracy measurement: evenly spaced frames from clips + model predictions (COCO 1.0, CVAT).
 
-Ne yapar (docs/12-etiketleme-rehberi.md):
-  1. Her klipten eşit aralıklı N oyun karesi seçer. Oyun dışı kareler (yakın çekim, tekrar)
-     kare filtresindeki yeşil oran eşiğiyle atlanır; --run verilirse o koşunun
-     `frame_quality` tablosu kullanılır.
-  2. Kareyi orijinal çözünürlükte JPEG yazar (etiket orijinal pikselde yapılır).
-  3. RF-DETR (varsayılan ayarlar: Small, kişi 0,3, top 0,25) kareyi çalışma çözünürlüğünde
-     görür; kutular orijinale çevrilir.
-  4. Saha dışı kişiler (seyirci, kulübe, teknik alan) pitch.py ile elenir: etiketleme kuralı
-     gereği onlar etiketlenmez. Elenen kişiler ön-etikete girmez.
-  5. Rol İPUCU: --run verilirse koşunun takım renk merkezleriyle (report.json) forma rengi
-     atanır. Takım A/B -> "player", diğer -> "referee". Kaleci de "diğer" çıkar: etiketçi
-     kaleciyi "goalkeeper" yapar. --run yoksa herkes "player".
-  6. Çıktı: <out>/images/*.jpg ve <out>/annotations/instances_default.json; ayrıca CVAT'a
-     doğrudan yüklenecek <out>/prelabels_coco.zip (yalnız annotations klasörü).
+What it does:
+  1. Picks N evenly spaced live-play frames from each clip. Non-play frames (close-ups, replays)
+     are skipped with the green-ratio threshold of the frame filter; if --run is given, that run's
+     `frame_quality` table is used.
+  2. Writes the frame as a JPEG at original resolution (labelling is done in original pixels).
+  3. RF-DETR (default settings: Small, person 0.3, ball 0.25) sees the frame at working resolution;
+     boxes are converted to the original.
+  4. Off-pitch people (spectators, bench, technical area) are removed with pitch.py: by the
+     labelling rule they are not labelled. Removed people do not enter the pre-labels.
+  5. Role HINT: if --run is given, the shirt colour is assigned using the run's team colour centres
+     (report.json). Team A/B -> "player", other -> "referee". The goalkeeper also comes out "other": the labeller
+     changes the goalkeeper to "goalkeeper". Without --run, everyone is "player".
+  6. Output: <out>/images/*.jpg and <out>/annotations/instances_default.json; also
+     <out>/prelabels_coco.zip to upload straight to CVAT (the annotations folder only).
 
-Sınıflar (docs/10 ile aynı): player, goalkeeper, referee, ball.
-Yayın görüntüsünden çıkan kareler YALNIZ Ar-Ge içindir, paylaşılmaz (CLAUDE.md).
+Classes: player, goalkeeper, referee, ball.
+Frames taken from broadcast footage are for R&D ONLY and are not shared.
 
-Kullanım:
+Usage:
   python scripts/export_prelabels.py data/clips/clip_a.mp4 \\
       data/clips/clip_b.mp4 --n 20 \\
       --run runs/clip_a-... runs/clip_b-... \\
@@ -50,16 +50,16 @@ CAT_ID = {n: i + 1 for i, n in enumerate(CATEGORIES)}
 
 
 def pick_frames(n_frames: int, n: int, ok: np.ndarray | None) -> list[int]:
-    """0..n_frames-1 içinden (ok olanlardan) eşit aralıklı n kare."""
+    """n evenly spaced frames out of 0..n_frames-1 (among those that are ok)."""
     cand = np.arange(n_frames) if ok is None else np.where(ok)[0]
     if len(cand) <= n:
         return [int(c) for c in cand]
-    pos = np.linspace(0, len(cand) - 1, n + 2)[1:-1]   # baş ve son kareyi atla (geçiş olabilir)
+    pos = np.linspace(0, len(cand) - 1, n + 2)[1:-1]   # skip the first and last frame (there may be a transition)
     return sorted({int(cand[int(round(p))]) for p in pos})
 
 
 def team_centers(run: Path) -> tuple[np.ndarray, float] | None:
-    """Koşunun takım merkezleri (fit_teams ile aynı kural: en ağır iki küme, açık renk A)."""
+    """The run's team centres (same rule as fit_teams: the two heaviest clusters, the lighter colour is A)."""
     rep = json.loads((run / "report.json").read_text())
     tm = rep.get("team") or {}
     cl = tm.get("clusters") or []
@@ -91,13 +91,13 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("clips", nargs="+", type=Path)
     p.add_argument("--run", nargs="*", type=Path, default=[],
-                   help="her klip için (aynı sırada) koşu klasörü: kare kalitesi ve takım renkleri")
-    p.add_argument("--n", type=int, default=20, help="klip başına kare")
+                   help="run folder for each clip (in the same order): frame quality and team colours")
+    p.add_argument("--n", type=int, default=20, help="frames per clip")
     p.add_argument("--out", type=Path, default=Path(f"data/labels/prelabels-{date.today():%Y%m%d}"))
     p.add_argument("--config", type=Path, default=Path("configs/default.yaml"))
     a = p.parse_args(argv)
     if a.run and len(a.run) != len(a.clips):
-        p.error("--run sayısı klip sayısıyla aynı olmalı")
+        p.error("the number of --run must equal the number of clips")
 
     import cv2
 
@@ -111,14 +111,14 @@ def main(argv: list[str] | None = None) -> None:
     (a.out / "annotations").mkdir(parents=True, exist_ok=True)
 
     images, anns, summary = [], [], []
-    scores: dict[str, float] = {}   # annotation id -> model güveni (CVAT'a gitmez; zor örnek seçimi için)
+    scores: dict[str, float] = {}   # annotation id -> model confidence (does not go to CVAT; for choosing hard examples)
     for ci, clip in enumerate(a.clips):
         run = a.run[ci] if a.run else None
         with av.open(str(clip)) as c:
             s = c.streams.video[0]
             n_frames = s.frames or int(float(s.duration * s.time_base) * float(s.average_rate))
         ok = frame_ok_from_run(run, n_frames) if run else None
-        if ok is None:                      # koşu yok: oyun karesi = yeşil oran eşiği (ilk geçiş)
+        if ok is None:                      # no run: a play frame = the green-ratio threshold (first pass)
             with av.open(str(clip)) as c:
                 ok = np.array([green_ratio(fr.to_ndarray(format="rgb24")) >= cfg.frame_filter.green_min
                                for fr in c.decode(video=0)])
@@ -189,7 +189,7 @@ def main(argv: list[str] | None = None) -> None:
     (a.out / "scores.json").write_text(json.dumps(scores))
     (a.out / "summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False))
     print(json.dumps(summary, ensure_ascii=False))
-    print(f"{len(images)} kare, {len(anns)} kutu -> {a.out}")
+    print(f"{len(images)} frames, {len(anns)} boxes -> {a.out}")
 
 
 if __name__ == "__main__":

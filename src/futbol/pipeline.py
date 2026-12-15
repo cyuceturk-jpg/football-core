@@ -1,21 +1,21 @@
-"""Akış hattı: kaynak -> kare aşamaları -> kayan pencere -> pencere aşamaları -> disk.
+"""Streaming pipeline: source -> frame stages -> sliding window -> window stages -> disk.
 
-Şema (docs/03):
+Diagram:
 
-    FrameSource ──kare──> [RingBuffer] ──> FrameStage'ler (tespit, takip, ...)
-                                              │ kare başına kayıtlar
+    FrameSource ──frame──> [RingBuffer] ──> FrameStages (detection, tracking, ...)
+                                              │ per-frame records
                                               v
-                                       SlidingWindower (30 sn / 25 sn adım)
+                                       SlidingWindower (30 s / 25 s step)
                                               │ Window
                                               v
-                              WindowStage'ler (yumuşatma, olaylar, ID eşleştirme)
-                                              │ tablolar (yalnız sahiplik aralığı)
+                              WindowStages (smoothing, events, ID matching)
+                                              │ tables (ownership range only)
                                               v
-                                        ParquetSink  +  taşınan durum (state)
+                                        ParquetSink  +  carried state
 
-Faz 0'da aşamalar boş ya da basit; modeller (tespit, takip, kalibrasyon)
-bu iki arayüze uyan sınıflar olarak eklenecek. Her aşamanın süresi ayrı
-ölçülür, Faz 0 raporunun ana girdisi bu.
+The stages can be empty or simple; models (detection, tracking, calibration) are
+classes that fit these two interfaces. The time of each stage is measured
+separately; this is the main input of the benchmark report.
 """
 
 from __future__ import annotations
@@ -33,16 +33,16 @@ from futbol.stream.window import SlidingWindower, Window
 
 @dataclass
 class Context:
-    """Aşamaların paylaştığı bağlam."""
+    """Context shared by the stages."""
     ring: RingBuffer
-    state: dict[str, Any] = field(default_factory=dict)  # pencereler arası taşınan küçük durum
+    state: dict[str, Any] = field(default_factory=dict)  # small state carried between windows
 
 
 class FrameStage(Protocol):
     name: str
 
     def process(self, frame: Frame, ctx: Context) -> dict[str, list[dict[str, Any]]]:
-        """Bir kareyi işler; {tablo_adı: [satır, ...]} döndürür. Her satırda 't' olmalı."""
+        """Process one frame; returns {table_name: [row, ...]}. Every row must have 't'."""
         ...
 
 
@@ -50,22 +50,22 @@ class WindowStage(Protocol):
     name: str
 
     def process(self, window: "TableWindow", ctx: Context) -> dict[str, list[dict[str, Any]]]:
-        """Bir pencereyi işler; {tablo_adı: [satır, ...]} döndürür. Her satırda 't' olmalı."""
+        """Process one window; returns {table_name: [row, ...]}. Every row must have 't'."""
         ...
 
 
 @dataclass
 class TableWindow:
-    """Bir penceredeki kayıtlar, tabloya göre gruplanmış."""
+    """The records in one window, grouped by table."""
     window: Window
     tables: dict[str, list[dict[str, Any]]]
 
 
 class FrameIndexStage:
-    """En basit aşama: her kare için zaman damgası satırı yazar.
+    """The simplest stage: writes a timestamp row for every frame.
 
-    Hattın uçtan uca doğru çalıştığını ve hiçbir karenin kaybolmadığını ya da
-    çift yazılmadığını doğrulamak için kullanılır.
+    Used to verify that the pipeline works end to end and that no frame is
+    lost or written twice.
     """
     name = "frame_index"
 
@@ -90,7 +90,7 @@ class RunStats:
 
     @property
     def realtime_factor(self) -> float:
-        """>1 ise gerçek zamandan hızlı."""
+        """> 1 means faster than real time."""
         return self.video_s / self.wall_s if self.wall_s else 0.0
 
 
@@ -128,7 +128,7 @@ class Pipeline:
         for stage in self.window_stages:
             t0 = time.perf_counter()
             for table, rows in stage.process(tw, self.ctx).items():
-                outputs[table] = rows  # aşama aynı adlı tabloyu (ör. yumuşatılmış) değiştirebilir
+                outputs[table] = rows  # a stage may replace a table of the same name (e.g. a smoothed one)
             self.stats.stage_s[stage.name] += time.perf_counter() - t0
 
         t0 = time.perf_counter()

@@ -1,4 +1,4 @@
-"""Kare filtresi: tribün / yakın çekim karelerini atma ve takibi sıfırlama."""
+"""Frame filter: dropping stands / close-up frames and resetting tracking."""
 
 import numpy as np
 import pytest
@@ -18,7 +18,7 @@ P = dict(green_min=0.45, height_max=0.20, person_min=8, min_passed=3)
 def test_green_ratio_grass_vs_stand():
     grass = np.zeros((180, 320, 3), np.uint8)
     grass[:] = (40, 140, 60)
-    stand = np.full((180, 320, 3), 120, np.uint8)       # gri tribün
+    stand = np.full((180, 320, 3), 120, np.uint8)       # grey stands
     half = grass.copy()
     half[:90] = 120
     assert green_ratio(grass) > 0.99
@@ -27,28 +27,28 @@ def test_green_ratio_grass_vs_stand():
 
 
 def test_evaluate_wide_shot_passes_close_up_fails():
-    wide = np.full(20, 0.05)                             # 20 kişi, boy karenin %5'i
+    wide = np.full(20, 0.05)                             # 20 people, height 5% of the frame
     ok, failed, h = evaluate(0.6, wide, **P)
     assert ok and failed == [] and h == pytest.approx(0.05)
 
-    bench = np.full(9, 0.5)                              # yedek kulübesi: 9 büyük kişi, yeşil yok
+    bench = np.full(9, 0.5)                              # bench: 9 large people, no green
     ok, failed, _ = evaluate(0.01, bench, **P)
     assert not ok and failed == ["green", "height"]
 
-    ok, failed, _ = evaluate(0.2, np.array([]), **P)     # kimse yok: üç kontrol de kalır
+    ok, failed, _ = evaluate(0.2, np.array([]), **P)     # nobody: all three checks fail
     assert not ok and failed == ["green", "height", "persons"]
 
 
 def test_min_passed_one_only_drops_when_all_fail():
     bench = np.full(9, 0.5)
-    assert evaluate(0.01, bench, **{**P, "min_passed": 1})[0]          # kişi sayısı geçti
+    assert evaluate(0.01, bench, **{**P, "min_passed": 1})[0]          # the person count passed
     assert not evaluate(0.01, np.array([]), **{**P, "min_passed": 1})[0]
     with pytest.raises(ValueError):
         FrameFilterStage(25, 360, min_passed=0)
 
 
 class CutDetector:
-    """0-1 sn ve 2-3 sn: iki küçük oyuncu (geniş açı). 1-2 sn: yakın çekim (büyük kutular)."""
+    """0-1 s and 2-3 s: two small players (wide angle). 1-2 s: close-up (large boxes)."""
 
     def __init__(self):
         self.i = 0
@@ -59,7 +59,7 @@ class CutDetector:
             xyxy = np.array([[20, 10, 120, 170], [150, 20, 250, 175]], np.float32)
         else:
             x = 20 + i * 1.0
-            xyxy = np.array([[x, 40, x + 8, 60], [x + 100, 90, x + 108, 110]], np.float32)  # boy %11
+            xyxy = np.array([[x, 40, x + 8, 60], [x + 100, 90, x + 108, 110]], np.float32)  # height 11%
         b = np.array([[200, 150, 204, 154]], np.float32)
         return Detections(np.vstack([xyxy, b]), np.array([0.9, 0.85, 0.5], np.float32),
                           np.array([PERSON, PERSON, BALL]))
@@ -89,11 +89,11 @@ def test_close_up_dropped_and_tracker_restarts(clip, tmp_path, kind):
     assert set(q["segment"][i] for i in range(75) if q["ok"][i]) == {0, 1}
 
     tr = sink.read("tracks").to_pydict()
-    assert not dropped & set(tr["frame"])                 # atılan karede takip yok
+    assert not dropped & set(tr["frame"])                 # no tracking on a dropped frame
     before = {t for f, t in zip(tr["frame"], tr["track_id"]) if f < 25}
     after = {t for f, t in zip(tr["frame"], tr["track_id"]) if f >= 50}
     assert len(before) == 2 and len(after) == 2
-    assert not before & after                             # sıfırlama sonrası ID çakışması yok
+    assert not before & after                             # no ID clash after the reset
     assert track.resets == 1
 
     s = filt.summary()
@@ -104,7 +104,7 @@ def test_close_up_dropped_and_tracker_restarts(clip, tmp_path, kind):
 
 
 def test_bench_runs_end_to_end_with_all_stages(tmp_path, monkeypatch):
-    """Duman testi: bench tüm aşamalar açıkken (sahte dedektörle) uçtan uca çalışır ve rapor yazar."""
+    """Smoke test: bench runs end to end with all stages on (fake detector) and writes a report."""
     from futbol import bench, detect
     from futbol.config import Config
 
@@ -124,7 +124,7 @@ def test_bench_runs_end_to_end_with_all_stages(tmp_path, monkeypatch):
     r = bench.run_bench(clip, cfg, preview=True)
     assert r["frame_filter"]["dropped_frames"] == 25
     assert r["tracker_resets"] == 1 and "ball" in r and "camera" in r["stage_s"]
-    # Önizleme koşu sonrası tablolardan çizilir (render.py); dosya yazılmış olmalı.
+    # The preview is drawn from the tables after the run (render.py); the file must have been written.
     from pathlib import Path
     assert (Path(r["run_dir"]) / "preview.mp4").stat().st_size > 0
     assert r["clip"] == {"start_s": None, "max_seconds": None}

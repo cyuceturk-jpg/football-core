@@ -1,19 +1,19 @@
-"""Takip aşaması: oyuncu tespitlerinden tracklet'ler.
+"""Tracking stage: tracklets from player detections.
 
-Lisans: `trackers` (Roboflow) Apache-2.0, `supervision` MIT.
+Licence: `trackers` (Roboflow) Apache-2.0, `supervision` MIT.
 
-- "botsort" (varsayılan): kamera hareketi telafisi (CMC) var. Dönen/zoom
-  yapan antrenman kamerası ve yayın görüntüsü için uygun. İleride panorama
-  kalibrasyonundan gelen kamera dönüşümü `cmc_transform` ile verilebilir.
-- "bytetrack": daha hızlı, sabit kamerada yeterli.
+- "botsort" (default): has camera-motion compensation (CMC). Suitable for a
+  rotating/zooming training camera and for broadcast footage. A camera transform
+  from a panorama calibration could later be passed in as `cmc_transform`.
+- "bytetrack": faster, enough for a fixed camera.
 
-Top bu aşamada takip edilmez; top seçimi ve yörüngesi Faz 1'de ayrı yazılacak.
-Ayak noktası (kutunun alt ortası) sahaya izdüşüm için ayrıca yazılır.
+The ball is not tracked in this stage; ball selection and trajectory live in ball.py.
+The foot point (bottom centre of the box) is written separately for projection onto the pitch.
 
-Kare filtresi (frame_filter.py) bir kareyi atarsa takip o karede çalışmaz.
-Atılan bölümden sonraki ilk geçerli karede takipçi sıfırlanır: kesmeden önceki
-kutularla eşleştirme yapılmaz. `reset()` ID sayacını da sıfırladığı için ID'ler
-kaydırılır; kesmenin iki yanındaki ID'ler hiçbir zaman çakışmaz.
+If the frame filter (frame_filter.py) drops a frame, tracking does not run on it.
+On the first valid frame after a dropped stretch the tracker is reset: boxes from before
+the cut are never matched. Because `reset()` also resets the ID counter, the IDs are
+shifted so that IDs on the two sides of a cut never collide.
 """
 
 from __future__ import annotations
@@ -27,9 +27,9 @@ from futbol.io.source import Frame
 
 
 def _track_roles(boxes: np.ndarray, p, min_iou: float = 0.3) -> list[str]:
-    """İz kutusu başına rol: aynı karedeki en çok örtüşen kişi tespitinin rolü ("" = rol yok/eşleşmedi).
+    """Role per track box: the role of the most overlapping person detection in the same frame ("" = no role / no match).
 
-    Takipçi Kalman ile düzeltilmiş kutu verir; rol modelin o karedeki sınıfından alınır.
+    The tracker returns a Kalman-corrected box; the role comes from the model's class in that frame.
     """
     if p.role is None or not len(p) or not len(boxes):
         return [""] * len(boxes)
@@ -61,11 +61,11 @@ class TrackStage:
                                                      track_activation_threshold=activation,
                                                      high_conf_det_threshold=high_conf)
         else:
-            raise ValueError("tracker: 'botsort' ya da 'bytetrack'")
+            raise ValueError("tracker must be 'botsort' or 'bytetrack'")
         self.kind = kind
-        self._paused = False   # son karede kare filtresi atma kararı verdi mi
+        self._paused = False   # did the frame filter decide to drop the previous frame
         self._id_offset = 0
-        self._next_id = 0      # şimdiye kadar verilen en büyük ID + 1
+        self._next_id = 0      # largest ID issued so far + 1
         self.resets = 0
 
     def process(self, frame: Frame, ctx) -> dict[str, list[dict[str, Any]]]:
@@ -74,7 +74,7 @@ class TrackStage:
             self._paused = True
             ctx.state["tracks"] = []
             return {}
-        if det is None:  # bu karede tespit yapılmadı (every_n > 1)
+        if det is None:  # no detection on this frame (every_n > 1)
             return {}
         if self._paused:
             self.tracker.reset()
@@ -84,9 +84,9 @@ class TrackStage:
         p = det.select(det.cls == PERSON)
         on_pitch = ctx.state.get("on_pitch")
         if on_pitch is not None:
-            # Saha dışı kişiler (kulübe, görevli, seyirci; pitch.py) takibe girmez.
+            # Off-pitch people (bench, officials, spectators; pitch.py) are not tracked.
             p = p.select(on_pitch)
-        # Takipçi çalışma çözünürlüğündeki kareyle (CMC için) aynı koordinatta çalışmalı.
+        # The tracker must work in the same coordinates as the working-resolution frame (for CMC).
         inv = np.array([self.sx, self.sy, self.sx, self.sy], np.float32)
         svd = self._sv.Detections(xyxy=p.xyxy / inv, confidence=p.conf,
                                   class_id=np.zeros(len(p), int))

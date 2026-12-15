@@ -1,33 +1,34 @@
-"""DENEYSEL pas tespiti: topa sahip olmanın bir oyuncudan diğerine geçişi.
+"""EXPERIMENTAL pass detection: possession of the ball passing from one player to another.
 
-Girdi (koşu tabloları): `ball` (karede seçilen top, sahip = yakın oyuncu, ball.py), `team_frames`
-(kare başına takım, team.py), `tracks`, isteğe bağlı `radar` (saha metresi, radar.py), `frame_quality`.
+Input (run tables): `ball` (the ball selected in the frame, owner = nearby player, ball.py), `team_frames`
+(team per frame, team.py), `tracks`, optionally `radar` (pitch metres, radar.py), `frame_quality`.
 
-Yöntem:
-  0. Temas (touches.py): kafa/göğüs yakınlığı ve topun yön değiştirdiği anlar sahipliğe eklenir;
-     topun yön değiştirmeden üzerinden geçtiği kısa bölümler atılır (11.12.2026).
-     A -> B -> A biçimindeki kısa, yön değiştirmeyen ya da imkânsız hızlı gidip gelmeler atılır.
-  1. Sahiplik bölümleri: top sahibi (owner >= 0) aynı olan ardışık kareler; arada `join_gap_s`'ten
-     kısa sahipsiz kare bölümü bölmez. En az `min_spell_s` (0,08 sn = 25 fps'te 2 kare) süren bölüm
-     sayılır: tek kare "sahip" (yanından yuvarlanan top) sayılmaz. Ölçüm (docs/09): 0,2 sn kaleci
-     klibindeki 1-3 karelik gerçek temasları (2->4, 4->24, 24->8) kaçırıyordu; 0 pas klibinde
-     25. sn'de 3 sahte pas ekliyordu.
-  2. Olay: ardışık iki bölümün sahipleri farklıysa ve aradaki süre <= `max_pass_s` ise:
-       - aynı takım (A->A, B->B)  -> "isabetli_pas"
-       - farklı takım (A->B)      -> "top_kaybi" (pas, kesilen top ya da ikili mücadele kaybı)
-       - takımı "diğer"/bilinmiyor -> "belirsiz"
-     Arada atılan kare (kare filtresi) varsa olay yazılmaz.
-  3. Mesafe: verenin son sahiplik karesindeki ayak noktası ile alanın ilk karesindeki ayak noktası
-     arası, saha metresinde (radar varsa; YAKLAŞIK). >= `long_m` (30 m) "uzun", değilse "kısa".
+Method:
+  0. Touches (touches.py): head/chest proximity and the moments the ball changes direction are added to
+     possession; short spells where the ball passes over without changing direction are dropped.
+     Short A -> B -> A back-and-forths that do not change direction or are impossibly fast are dropped.
+  1. Possession spells: consecutive frames with the same ball owner (owner >= 0); an ownerless stretch
+     shorter than `join_gap_s` does not split them. Only a spell lasting at least `min_spell_s` (0.08 s =
+     2 frames at 25 fps) counts: a single frame of "owner" (a ball rolling past) does not. Measured: 0.2 s
+     missed the real 1-3 frame touches in the goalkeeper clip (2->4, 4->24, 24->8); in the 0-pass clip
+     it added 3 false passes at 25 s.
+  2. Event: if the owners of two consecutive spells differ and the time between them is <= `max_pass_s`:
+       - same team (A->A, B->B)      -> "completed_pass"
+       - different team (A->B)       -> "turnover" (a pass, an intercepted ball or a lost duel)
+       - team "other"/unknown        -> "unclear"
+     If a frame was dropped in between (frame filter), no event is written.
+  3. Distance: between the foot point of the passer in the last possession frame and the foot point of the
+     receiver in the first frame, in pitch metres (if there is a radar; APPROXIMATE). >= `long_m` (30 m) is
+     "long", otherwise "short".
 
-Bilinen sınırlar (bu yüzden DENEYSEL):
-  - Temas görüntü üzerinden (2B) tahmin edilir: derinlik bilinmez. Top tespiti kaçarsa (havadaki uzun top)
-    sahiplik "doldurma" ile köprülenir ya da hiç görülmez; uzun paslar kaçabilir.
-  - Takipte kimlik değişimi (ID switch) sahte "pas" üretir (aynı oyuncu iki ID).
-  - Verkaç ve kısa dokunuşlarda min_spell_s nedeniyle pas kaçabilir.
+Known limits (which is why it is EXPERIMENTAL):
+  - The touch is estimated from the image (2D): depth is unknown. If ball detection fails (a long ball in the
+    air) possession is bridged by "filling" or never seen; long passes can be missed.
+  - An identity switch (ID switch) in tracking produces a false "pass" (the same player with two IDs).
+  - One-twos and short touches can be missed because of min_spell_s.
 
-Kullanım:
-    futbol-passes runs/<koşu>          # passes.csv + passes tablosu (önizleme okları için)
+Usage:
+    futbol-passes runs/<run>          # passes.csv + passes table (for the preview arrows)
 """
 
 from __future__ import annotations
@@ -47,12 +48,12 @@ from futbol.io.sink import read_run_table
 from futbol.names import player_names
 from futbol.touches import find_kinks, is_flyby, touch_owners
 
-TEAM_NAME = {0: "A", 1: "B", 2: "diger", -1: "?"}
+TEAM_NAME = {0: "A", 1: "B", 2: "other", -1: "?"}
 
 
 def spells(frames: list[int], owners: list[int], fps: float, join_gap_s: float = 0.4,
            min_spell_s: float = 0.08) -> list[dict[str, int]]:
-    """Sahiplik bölümleri: [{owner, start, end}] (kare numarası). Girdi kare sırasında."""
+    """Possession spells: [{owner, start, end}] (frame numbers). The input is in frame order."""
     out: list[dict[str, int]] = []
     gap = int(round(join_gap_s * fps))
     for f, o in zip(frames, owners):
@@ -69,11 +70,11 @@ def spells(frames: list[int], owners: list[int], fps: float, join_gap_s: float =
 def drop_bounces(sp: list[dict[str, int]], pitch: dict, t_of: dict[int, float], kinked: set,
                  fps: float, short_s: float = 0.6, max_speed_ms: float = 36.0,
                  slack_m: float = 3.0) -> list[dict[str, int]]:
-    """A -> B -> A biçimindeki sahte gidip gelmeyi temizler: ortadaki B bölümü kısaysa (< `short_s`)
-    ve (a) B'de topun yön değiştirdiği bir an yoksa ya da (b) gidiş-dönüş mesafesi topun gidebileceğinden
-    (`max_speed_ms`, ~130 km/sa; `slack_m` saha konumu hatası payı) büyükse B atılır. Yan yana iki
-    oyuncu ya da uzaktaki yanlış bir top tespiti bu örüntüyü verir. Gerçek tek dokunuşta (kafayla geri,
-    verkaç) top yön değiştirir ve mesafe süreye sığar.
+    """Remove a false back-and-forth of the form A -> B -> A: if the middle B spell is short (< `short_s`)
+    and (a) there is no moment in B where the ball changes direction, or (b) the round-trip distance is
+    larger than the ball can travel (`max_speed_ms`, ~130 km/h; `slack_m` allows for pitch-position error),
+    B is dropped. Two players side by side or a wrong ball detection far away give this pattern. In a real
+    single touch (a header back, a one-two) the ball changes direction and the distance fits the time.
     """
     sp = list(sp)
     i = 1
@@ -96,8 +97,8 @@ def drop_bounces(sp: list[dict[str, int]], pitch: dict, t_of: dict[int, float], 
 
 def classify(team_from: int, team_to: int) -> str:
     if team_from in (0, 1) and team_to in (0, 1):
-        return "isabetli_pas" if team_from == team_to else "top_kaybi"
-    return "belirsiz"
+        return "completed_pass" if team_from == team_to else "turnover"
+    return "unclear"
 
 
 def detect_passes(run_dir: str | Path, max_pass_s: float = 4.0, long_m: float = 30.0,
@@ -127,7 +128,7 @@ def detect_passes(run_dir: str | Path, max_pass_s: float = 4.0, long_m: float = 
     bad = sorted(f for f, ok in zip(fq["frame"], fq["ok"]) if not ok) if fq else []
 
     def team(i: int, f: int) -> int:
-        """O karedeki takım; yoksa izin çoğunluk takımı."""
+        """The team in that frame; otherwise the track's majority team."""
         tm = team_at.get((f, i))
         if tm is not None:
             return int(tm)
@@ -152,7 +153,7 @@ def detect_passes(run_dir: str | Path, max_pass_s: float = 4.0, long_m: float = 
     if det:
         kinks = find_kinks(det, cams, boxes, fps, scale=scale)
         owners = touch_owners(frames, owners, det, boxes, kinks)
-    # Kısa bölüm eşiği temas sonrası uygulanır: yön değiştiren tek karelik temas (kafa, vole) sayılır.
+    # The short-spell threshold is applied after touches: a one-frame touch that changes direction (header, volley) counts.
     min_len = max(1, int(round(min_spell_s * fps)))
     kinked = {(k["frame"], k["owner"]) for k in kinks}
     sp = [s for s in spells(frames, owners, fps, join_gap_s, 0.0)
@@ -167,7 +168,7 @@ def detect_passes(run_dir: str | Path, max_pass_s: float = 4.0, long_m: float = 
         if a["owner"] == b["owner"]:
             continue
         ta, tb = t_of[a["end"]], t_of[b["start"]]
-        # Arada atılmış (oyun dışı) kare varsa sahiplik zinciri kopmuştur: pas sayma.
+        # If a frame was dropped (not live play) in between, the possession chain is broken: do not count a pass.
         if tb - ta > max_pass_s or bisect.bisect_right(bad, a["end"]) < bisect.bisect_left(bad, b["start"]):
             continue
         tm_a, tm_b = team(a["owner"], a["end"]), team(b["owner"], b["start"])
@@ -177,11 +178,11 @@ def detect_passes(run_dir: str | Path, max_pass_s: float = 4.0, long_m: float = 
         events.append({
             "t_start": round(ta, 2), "t_end": round(tb, 2), "frame_start": a["end"], "frame_end": b["start"],
             "from_track": a["owner"], "to_track": b["owner"],
-            "from_player": names.get(a["owner"], f"iz {a['owner']}"),
-            "to_player": names.get(b["owner"], f"iz {b['owner']}"),
+            "from_player": names.get(a["owner"], f"track {a['owner']}"),
+            "to_player": names.get(b["owner"], f"track {b['owner']}"),
             "from_team": TEAM_NAME[tm_a], "to_team": TEAM_NAME[tm_b], "result": classify(tm_a, tm_b),
             "distance_m_approx": round(dist, 1) if dist is not None else None,
-            "length": ("uzun" if dist >= long_m else "kisa") if dist is not None else None,
+            "length": ("long" if dist >= long_m else "short") if dist is not None else None,
             "from_x": fa[0] if fa else None, "from_y": fa[1] if fa else None,
             "to_x": fb[0] if fb else None, "to_y": fb[1] if fb else None,
         })
@@ -201,20 +202,20 @@ def write_passes(run_dir: str | Path, events: list[dict[str, Any]]) -> dict[str,
     d.mkdir(exist_ok=True)
     part = d / "part-00000.parquet"
     if not events and part.exists():
-        part.unlink()  # önceki çalıştırmadan kalan oklar önizlemede görünmesin (kendi çıktımız)
+        part.unlink()  # arrows left from a previous run must not show in the preview (our own output)
     if events:
-        # Önizleme için: 't' sütunu (pipeline tablolarıyla aynı biçim), 'frame' = olay bitişi
+        # For the preview: a 't' column (same format as the pipeline tables), 'frame' = event end
         pq.write_table(pa.Table.from_pylist([{**e, "t": e["t_end"], "frame": e["frame_end"]} for e in events]),
                        part)
     counts: dict[str, int] = {}
     for e in events:
         counts[e["result"]] = counts.get(e["result"], 0) + 1
-    lengths = {k: sum(1 for e in events if e["length"] == k) for k in ("kisa", "uzun")}
+    lengths = {k: sum(1 for e in events if e["length"] == k) for k in ("short", "long")}
     return {"events": len(events), "by_result": counts, "by_length": lengths}
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(description="DENEYSEL pas tespiti (sahiplik değişimi)")
+    p = argparse.ArgumentParser(description="EXPERIMENTAL pass detection (possession change)")
     p.add_argument("run", type=Path)
     p.add_argument("--max-pass-s", type=float, default=4.0)
     p.add_argument("--min-spell-s", type=float, default=0.08)
@@ -222,8 +223,8 @@ def main(argv: list[str] | None = None) -> None:
     ev = detect_passes(a.run, a.max_pass_s, min_spell_s=a.min_spell_s)
     print(json.dumps(write_passes(a.run, ev), ensure_ascii=False))
     for e in ev:
-        print(f"  {e['t_start']:6.2f}-{e['t_end']:6.2f} sn  {e['from_player']} -> {e['to_player']}  "
-              f"(iz {e['from_track']} -> {e['to_track']})  {e['result']:13s} {e['distance_m_approx']} m {e['length']}")
+        print(f"  {e['t_start']:6.2f}-{e['t_end']:6.2f} s  {e['from_player']} -> {e['to_player']}  "
+              f"(track {e['from_track']} -> {e['to_track']})  {e['result']:13s} {e['distance_m_approx']} m {e['length']}")
 
 
 if __name__ == "__main__":

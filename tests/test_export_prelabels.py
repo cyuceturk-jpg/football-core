@@ -1,4 +1,4 @@
-"""scripts/export_prelabels.py: eşit aralıklı kare seçimi ve takım merkezlerinin rapordan okunması."""
+"""scripts/export_prelabels.py: evenly spaced frame selection and reading the team centres from the report."""
 import importlib.util
 import json
 from pathlib import Path
@@ -16,7 +16,7 @@ def test_pick_frames_even_and_skips_bad():
     ok[40:60] = False
     f = ep.pick_frames(100, 8, ok)
     assert len(f) == 8 and all(ok[i] for i in f) and f == sorted(f)
-    assert f[0] > 0 and f[-1] < 99                  # baş/son kare alınmaz
+    assert f[0] > 0 and f[-1] < 99                  # the first/last frame are not taken
     assert ep.pick_frames(5, 10, None) == [0, 1, 2, 3, 4]
 
 

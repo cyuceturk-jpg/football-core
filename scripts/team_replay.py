@@ -1,8 +1,8 @@
-"""Takım aşamasını kayıtlı bir koşunun `appearance` tablosu üzerinde yeniden çalıştırır (modelsiz).
+"""Re-run the team stage on the `appearance` table of a saved run (no model).
 
-Kullanım:
-    python scripts/team_replay.py runs/<koşu> [--l-weight 0.3] [--other-dist 22] [--merge-dist 20]
-Not: tek pencere varsayar (klip <= 30 sn).
+Usage:
+    python scripts/team_replay.py runs/<run> [--l-weight 0.3] [--other-dist 22] [--merge-dist 20]
+Note: assumes a single window (clip <= 30 s).
 """
 import argparse
 import glob
@@ -21,7 +21,7 @@ p.add_argument("run")
 p.add_argument("--l-weight", type=float)
 p.add_argument("--other-dist", type=float, default=22.0)
 p.add_argument("--merge-dist", type=float, default=20.0)
-p.add_argument("--no-other-clusters", action="store_true", help="eski atama: yalnız takım merkezi + eşik")
+p.add_argument("--no-other-clusters", action="store_true", help="old assignment: team centre + threshold only")
 a = p.parse_args()
 if a.l_weight is not None:
     team._W = np.array([a.l_weight, 1.0, 1.0])
@@ -34,6 +34,6 @@ out = st.process(TableWindow(window=w, tables={"appearance": rows}), Context(rin
 sw = out.get("team_switches", [])
 ab = [s for s in sw if {s["from_team"], s["to_team"]} == {0, 1}]
 s = st.summary()
-print(json.dumps({"L_agirlik": float(team._W[0]), "iz": s["tracks_by_team"], "degisim_toplam": len(sw),
-                  "degisim_A_B": [(round(x["t"], 2), x["track_id"]) for x in ab],
-                  "kumeler": [(c["center_Lab"], c["tracks"]) for c in s["clusters"]]}, ensure_ascii=False))
+print(json.dumps({"L_weight": float(team._W[0]), "tracks": s["tracks_by_team"], "switches_total": len(sw),
+                  "switches_A_B": [(round(x["t"], 2), x["track_id"]) for x in ab],
+                  "clusters": [(c["center_Lab"], c["tracks"]) for c in s["clusters"]]}, ensure_ascii=False))

@@ -1,12 +1,12 @@
-"""Hat düzeyinde kişi ölçümü ve saha dışı görevli elemesi (radar.py `excluded`) için önce/sonra (docs/13).
+"""Pipeline-level person measurement and before/after for off-pitch official exclusion (radar.py `excluded`).
 
-Girdi: elle düzeltilmiş GT (COCO) ve `futbol-radar` çalıştırılmış koşular. İz tablosunun GT karelerindeki
-kutuları, GT kişileriyle (IoU 0,5, açgözlü) eşlenir. "Önce": bütün izler. "Sonra": `excluded` tablosundaki
-izler çıkarılmış. Sınıf: izin çoğunluk rolü (tracks.role).
+Input: a hand-corrected ground truth (COCO) and runs on which `futbol-radar` has been run. The boxes of the track
+table in the GT frames are matched with the GT persons (IoU 0.5, greedy). "before": all tracks. "after": the tracks in the
+`excluded` table removed. Class: the track's majority role (tracks.role).
 
-Kullanım:
+Usage:
   python scripts/eval_officials.py data/labels/gt-20261211/annotations/instances_default.json \\
-      --run runs/<kaleci koşusu> runs/<pas koşusu> --out runs/eval/gorevli.json
+      --run runs/<keeper run> runs/<pass run> --out runs/eval/officials.json
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def load_gt(path: Path) -> dict[str, list[tuple[np.ndarray, str]]]:
 
 
 def match_frame(tracks: list[dict], gts: list) -> list[tuple[int, int]]:
-    """(iz indeksi, gt indeksi) çiftleri; güvene göre açgözlü, IoU >= 0,5."""
+    """(track index, gt index) pairs; greedy by confidence, IoU >= 0.5."""
     if not tracks or not gts:
         return []
     m = iou_matrix(np.array([[t["x1"], t["y1"], t["x2"], t["y2"]] for t in tracks]),
@@ -87,15 +87,15 @@ def evaluate(gt, runs: list[Path]) -> dict:
                     res[mode]["fn"][role] += 1
             for i, t in enumerate(ts):
                 if i not in hit_t:
-                    r = roles.get(int(t["track_id"])) or "rolsuz"
+                    r = roles.get(int(t["track_id"])) or "no_role"
                     res[mode]["fp"][r] += 1
                     fp_roles[mode][r] += 1
-        # elenen izlerin etkisi: kaç doğru, kaç yanlış kutu çıktı
+        # effect of the excluded tracks: how many right and how many wrong boxes were removed
         pairs = match_frame(tracks, g)
         hit_t = {i for i, _ in pairs}
         for i, t in enumerate(tracks):
             if int(t["track_id"]) in excl:
-                removed["tp" if i in hit_t else "fp"][roles.get(int(t["track_id"])) or "rolsuz"] += 1
+                removed["tp" if i in hit_t else "fp"][roles.get(int(t["track_id"])) or "no_role"] += 1
     out = {}
     for mode, r in res.items():
         tp, fp, fn = sum(r["tp"].values()), sum(r["fp"].values()), sum(r["fn"].values())

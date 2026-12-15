@@ -1,1 +1,1 @@
-"""Akış yapı taşları: kayan pencere (window.py) ve olaylar için halka tampon (ring_buffer.py)."""
+"""Streaming building blocks: sliding window (window.py) and the ring buffer for frames (ring_buffer.py)."""

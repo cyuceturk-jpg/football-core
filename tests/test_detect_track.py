@@ -1,7 +1,7 @@
-"""Tespit/takip aşamalarının hat içi testi.
+"""In-pipeline test of the detection/tracking stages.
 
-Gerçek model yerine konumu bilinen sahte bir dedektör kullanılır; böylece
-takipçinin ID'leri koruyup korumadığı ve koordinat ölçeklemesi test edilir.
+A fake detector with known positions is used instead of a real model, so that
+we can test whether the tracker keeps IDs and the coordinate scaling.
 """
 
 import numpy as np
@@ -16,7 +16,7 @@ from futbol.track import TrackStage
 
 
 class FakeDetector:
-    """İki oyuncu yatay hareket eder, bir top sabit durur (çalışma çözünürlüğü: 320x180)."""
+    """Two players move horizontally, one ball stands still (working resolution: 320x180)."""
 
     def __init__(self):
         self.i = 0
@@ -49,8 +49,8 @@ def test_tracking_keeps_two_stable_ids(clip, tmp_path, kind):
     tracks = sink.read("tracks").to_pydict()
     ids = set(tracks["track_id"])
     assert len(ids) == 2, ids
-    assert len(tracks["t"]) >= 2 * 70  # 75 kare, ilk birkaç kare aktivasyon
-    # koordinatlar orijinal piksele (640x360) çevrilmiş olmalı: ölçek 2
+    assert len(tracks["t"]) >= 2 * 70  # 75 frames, the first few frames are activation
+    # coordinates must be converted to original pixels (640x360): scale 2
     assert max(tracks["x2"]) > 320
 
     det = sink.read("detections").to_pydict()
@@ -75,12 +75,12 @@ def test_rfdetr_rejects_non_apache_sizes():
 
 @pytest.mark.slow
 def test_rfdetr_maps_coco_ids_to_person():
-    """Gerçek model: ID eşleme hatasını yakalar (sınıf adı 'person' -> PERSON)."""
+    """Real model: catches an ID-mapping bug (class name 'person' -> PERSON)."""
     from pathlib import Path
     clips = sorted(Path("data/clips").glob("*.*"))
     clips = [c for c in clips if c.suffix.lower() in {".mp4", ".mov", ".mkv"}]
     if not clips or not Path("models/rf-detr-nano.pth").exists():
-        pytest.skip("gerçek klip ya da model yok")
+        pytest.skip("no real clip or model")
     det = RFDETRDetector(size="nano", compile=False, dtype="float32")
     with VideoFileSource(clips[0], work_width=1280, hwaccel=False, start_s=45, max_seconds=0.1) as src:
         frame = next(iter(src))
@@ -89,7 +89,7 @@ def test_rfdetr_maps_coco_ids_to_person():
 
 
 def test_role_classes_map_to_person_and_deduplicate():
-    """Fine-tune sınıfları kişi + rol olur; aynı kişiye iki rol verilirse güvenlisi kalır."""
+    """Fine-tuned classes become person + role; if one person gets two roles the more confident one stays."""
     boxes = [[0, 0, 10, 30], [0, 0, 10, 30], [50, 0, 60, 30], [90, 90, 94, 94], [0, 0, 1, 1]]
     names = ["player", "referee", "goalkeeper", "ball", "football-players"]
     d = to_detections(boxes, [0.5, 0.8, 0.6, 0.4, 0.9], names, {PERSON: 0.3, BALL: 0.25})
@@ -101,11 +101,11 @@ def test_role_classes_map_to_person_and_deduplicate():
 def test_coco_classes_have_no_role():
     d = to_detections([[0, 0, 10, 30], [0, 0, 10, 30]], [0.9, 0.8], ["person", "person"],
                       {PERSON: 0.3, BALL: 0.25})
-    assert d.role is None and len(d) == 2          # COCO modelinde ek NMS yok
+    assert d.role is None and len(d) == 2          # no extra NMS for the COCO model
 
 
 def test_checkpoint_resolution_falls_back_to_training_config(tmp_path):
-    """train_info.json'da resolution boşsa training_config.json'dan (iç içe bölüm) okunur."""
+    """If resolution is empty in train_info.json, it is read from training_config.json (nested section)."""
     import json
 
     from futbol.detect import _checkpoint_kwargs

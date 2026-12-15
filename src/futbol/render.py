@@ -1,24 +1,24 @@
-"""Koşu sonrası önizleme: videoyu yeniden okuyup kayıtlı tabloları üstüne çizer.
+"""Post-run preview: re-reads the video and draws the saved tables on it.
 
-Neden kare aşaması değil: top seçimi, "şüpheli" (sabit aday, penaltı noktası) kararı ve
-sahiplik doldurma bir PENCERE aşamasıdır (ball.py); sonuç ancak pencere kapanınca
-belli olur. Takım ataması da pencere aşaması (team.py). Kare kare çalışan önizleme
-bunları göremez. Bu modül koşu bittikten sonra çalışır, modelsizdir ve hızlıdır;
-çizim ayarı değiştiğinde model yeniden çalıştırılmadan tekrar üretilebilir:
+Why this is not a frame stage: ball selection, the "suspicious" decision (static candidate, penalty
+spot) and possession filling are a WINDOW stage (ball.py); the result is only known once the window
+closes. Team assignment is also a window stage (team.py). A preview that runs frame by frame cannot
+see them. This module runs after the run is over, needs no model and is fast; when a drawing setting
+changes it can be regenerated without re-running the model:
 
-    futbol-render runs/<koşu>                 # runs/<koşu>/preview.mp4
-    futbol-render runs/<koşu> --radar         # (homografi varsa) köşede kuşbakışı radar
+    futbol-render runs/<run>                 # runs/<run>/preview.mp4
+    futbol-render runs/<run> --radar         # (if a homography exists) bird's-eye radar in the corner
 
-Bellek: tablolar pencere parçaları (part-XXXXX.parquet) halinde, kare ilerledikçe sırayla
-yüklenir; geçmiş kareler bırakılır. 90 dakikalık koşuda da tüm tablo hafızaya alınmaz.
+Memory: the tables are loaded in window parts (part-XXXXX.parquet), one after another as the frames
+advance; past frames are dropped. Even in a 90-minute run the whole table is not held in memory.
 
-Çizim dili (köşedeki açıklamayla aynı):
-  - Oyuncu kutusu: takım A mavi, takım B kırmızı, diğer (hakem, kaleci, antrenör) sarı,
-    takımı henüz belli olmayan beyaz. Saha dışı kişi (kulübe, görevli) ince gri, ID'siz.
-  - Top: tespit = turuncu dolu halka; sahiplik doldurma = mor elmas (top görünmüyor,
-    "oyuncunun ayağında" varsayılıyor); şüpheli (sabit aday, ör. penaltı noktası) = soluk
-    gri kesikli halka ve "?"; seçilmeyen diğer top adayları = küçük soluk nokta.
-  - Atılan kare (kare filtresi): kırmızı çerçeve ve sebep.
+Drawing language (same as the legend in the corner):
+  - Player box: team A blue, team B red, other (referee, keeper, coach) yellow,
+    white if the team is not yet known. An off-pitch person (bench, official) is thin grey, with no ID.
+  - Ball: detection = orange filled ring; possession fill = purple diamond (the ball is not visible,
+    assumed "at the player's foot"); suspicious (static candidate, e.g. the penalty spot) = pale
+    grey dashed ring and "?"; other, unselected ball candidates = small pale dot.
+  - Dropped frame (frame filter): red border and the reason.
 """
 
 from __future__ import annotations
@@ -37,22 +37,22 @@ import pyarrow.parquet as pq
 
 from futbol.names import player_names, short
 
-# Renkler RGB (kareler RGB; OpenCV'ye RGB dizisi veriliyor).
+# Colours are RGB (frames are RGB; an RGB array is passed to OpenCV).
 TEAM_COLORS = {0: (40, 130, 255), 1: (235, 50, 50), 2: (255, 215, 0), -1: (235, 235, 235)}
-TEAM_LABELS = {0: "takim A", 1: "takim B", 2: "diger (hakem, kaleci)", -1: "takim belirsiz"}
+TEAM_LABELS = {0: "team A", 1: "team B", 2: "other (referee, keeper)", -1: "team unknown"}
 OFF_PITCH = (150, 150, 150)
 BALL_DET = (255, 140, 0)
 BALL_FILL = (200, 60, 255)
 BALL_SUSP = (190, 190, 190)
-PASS_COLORS = {"isabetli_pas": (60, 230, 120), "top_kaybi": (255, 90, 40), "belirsiz": (200, 200, 200)}
+PASS_COLORS = {"completed_pass": (60, 230, 120), "turnover": (255, 90, 40), "unclear": (200, 200, 200)}
 
 
 class _TableCursor:
-    """Bir tablonun parçalarını zaman sırasıyla yükler, kareye göre gruplar.
+    """Loads the parts of a table in time order and groups them by frame.
 
-    Her parça bir pencerenin sahiplik aralığıdır ve parçalar zaman sırasındadır
-    (stream/window.py). `get(frame)` istenen kareye kadar parçaları yükler, geride
-    kalan kareleri bırakır.
+    Each part is the ownership range of one window and the parts are in time order
+    (stream/window.py). `get(frame)` loads parts up to the requested frame and drops
+    the frames left behind.
     """
 
     def __init__(self, run_dir: Path, table: str) -> None:
@@ -74,7 +74,7 @@ class _TableCursor:
 
 
 def _dashed_circle(cv2, img, c, r, color, thick=1, n=12):
-    """Kesikli çember: n parçanın yarısı çizilir."""
+    """Dashed circle: half of the n segments are drawn."""
     for i in range(0, n, 2):
         a0, a1 = 360 * i / n, 360 * (i + 1) / n
         cv2.ellipse(img, c, (r, r), 0, a0, a1, color, thick, cv2.LINE_AA)
@@ -87,7 +87,7 @@ def _diamond(cv2, img, c, r, color, thick=2):
 
 
 def draw_ball(cv2, img, kind: str, c: tuple[int, int], r: int = 8) -> None:
-    """Top işaretini çizer. kind: detected | possession | suspicious | candidate."""
+    """Draw the ball marker. kind: detected | possession | suspicious | candidate."""
     if kind == "detected":
         cv2.circle(img, c, r + 1, (0, 0, 0), 4, cv2.LINE_AA)
         cv2.circle(img, c, r, BALL_DET, 2, cv2.LINE_AA)
@@ -99,23 +99,23 @@ def draw_ball(cv2, img, kind: str, c: tuple[int, int], r: int = 8) -> None:
         _dashed_circle(cv2, img, c, r, BALL_SUSP, 1)
         cv2.putText(img, "?", (c[0] + r, c[1] - r), cv2.FONT_HERSHEY_SIMPLEX, 0.45, BALL_SUSP, 1,
                     cv2.LINE_AA)
-    else:  # seçilmeyen aday
+    else:  # unselected candidate
         cv2.circle(img, c, 3, BALL_SUSP, 1, cv2.LINE_AA)
 
 
 def draw_legend(cv2, img, teams: bool, pitch: bool, passes: bool = False, origin=(10, 40)) -> None:
-    """Sol üst köşeye yarı saydam açıklama kutusu."""
+    """Semi-transparent legend box in the top-left corner."""
     rows: list[tuple[str, Any]] = [
-        ("top: tespit", "detected"), ("top: sahiplik doldurma", "possession"),
-        ("supheli aday (penalti noktasi vb.)", "suspicious"), ("secilmeyen top adayi", "candidate"),
+        ("ball: detection", "detected"), ("ball: possession fill", "possession"),
+        ("suspicious candidate (penalty spot etc.)", "suspicious"), ("unselected ball candidate", "candidate"),
     ]
     if teams:
         rows += [(TEAM_LABELS[k], TEAM_COLORS[k]) for k in (0, 1, 2, -1)]
     if pitch:
-        rows.append(("saha disi (kulube, gorevli)", OFF_PITCH))
+        rows.append(("off pitch (bench, official)", OFF_PITCH))
     if passes:
-        rows += [("pas (deneysel): isabetli", PASS_COLORS["isabetli_pas"]),
-                 ("pas (deneysel): top kaybi", PASS_COLORS["top_kaybi"])]
+        rows += [("pass (experimental): completed", PASS_COLORS["completed_pass"]),
+                 ("pass (experimental): turnover", PASS_COLORS["turnover"])]
     x0, y0 = origin
     lh, w = 17, 262
     h = lh * len(rows) + 8
@@ -133,7 +133,7 @@ def draw_legend(cv2, img, teams: bool, pitch: bool, passes: bool = False, origin
 
 def render_run(run_dir: str | Path, video: str | Path | None = None, out: str | Path | None = None,
                radar: bool = False) -> Path:
-    """Koşunun tablolarını videonun üstüne çizer ve `preview.mp4` yazar."""
+    """Draw the run's tables on the video and write `preview.mp4`."""
     import cv2
 
     from futbol.io.source import VideoFileSource
@@ -149,7 +149,7 @@ def render_run(run_dir: str | Path, video: str | Path | None = None, out: str | 
     cursors = {t: _TableCursor(run_dir, t) for t in
                ("tracks", "detections", "ball", "frame_quality", "team_frames", "pitch", "radar",
                 "homography")}
-    # Takım ataması iz başına (pencere aşaması); bütün iz tablosu küçüktür, tek seferde okunur.
+    # Team assignment is per track (window stage); the whole track table is small and is read in one go.
     team_of: dict[int, int] = {}
     for p in sorted(glob.glob(str(run_dir / "teams" / "part-*.parquet"))):
         d = pq.read_table(p).to_pydict()
@@ -158,10 +158,10 @@ def render_run(run_dir: str | Path, video: str | Path | None = None, out: str | 
     has_teams = bool(team_of)
     from futbol.radar import excluded_track_ids
 
-    excluded = excluded_track_ids(run_dir)   # homografiyle saha dışı bulunan "hakem" izleri
+    excluded = excluded_track_ids(run_dir)   # "referee" tracks found off the pitch by the homography
     names = {i: short(n) for i, n in player_names(run_dir).items()}
     has_pitch = bool(cursors["pitch"].parts)
-    # Pas olayları (passes.py, koşu sonrası; küçük tablo): ok, top yoldayken ve 1 sn sonrasına kadar.
+    # Pass events (passes.py, after the run; small table): the arrow, while the ball is on its way and until 1 s after.
     pass_events = []
     for p_ in sorted(glob.glob(str(run_dir / "passes" / "part-*.parquet"))):
         d = pq.read_table(p_).to_pydict()
@@ -191,12 +191,12 @@ def render_run(run_dir: str | Path, video: str | Path | None = None, out: str | 
             q = cursors["frame_quality"].get(f)
             ok = q[0]["ok"] if q else True
 
-            # Saha dışı kişiler: pitch tablosundaki saha dışı tespitler (ince gri, ID'siz).
+            # Off-pitch people: off-pitch detections from the pitch table (thin grey, no ID).
             for r in cursors["pitch"].get(f):
                 if not r.get("on_pitch", True):
                     cv2.rectangle(img, P(r["x1"], r["y1"]), P(r["x2"], r["y2"]), OFF_PITCH, 1)
 
-            # Kare başına takım (iz içinde kayan çoğunluk); yoksa iz başına karar.
+            # Team per frame (rolling majority inside the track); otherwise the per-track decision.
             team_now = {int(r["track_id"]): int(r["team"]) for r in cursors["team_frames"].get(f)}
             for r in cursors["tracks"].get(f):
                 tid = int(r["track_id"])
@@ -218,15 +218,15 @@ def render_run(run_dir: str | Path, video: str | Path | None = None, out: str | 
                 b_ = feet.get(int(e["to_track"])) or ((e["to_x"], e["to_y"]) if e["to_x"] is not None else None)
                 if a_ is None or b_ is None:
                     continue
-                col = PASS_COLORS.get(e["result"], PASS_COLORS["belirsiz"])
+                col = PASS_COLORS.get(e["result"], PASS_COLORS["unclear"])
                 pa_, pb_ = P(*a_), P(*b_)
                 cv2.arrowedLine(img, pa_, pb_, (0, 0, 0), 4, cv2.LINE_AA, tipLength=0.08)
                 cv2.arrowedLine(img, pa_, pb_, col, 2, cv2.LINE_AA, tipLength=0.08)
                 dist = e.get("distance_m_approx")
                 who = [names.get(int(e[k]), str(e[k])) for k in ("from_track", "to_track")]
-                label = f"{who[0]} > {who[1]}: " + ("pas" if e["result"] == "isabetli_pas" else "kayip" if e["result"] == "top_kaybi" else "?") + \
+                label = f"{who[0]} > {who[1]}: " + ("pass" if e["result"] == "completed_pass" else "lost" if e["result"] == "turnover" else "?") + \
                     (f" ~{dist:.0f} m {e['length']}" if dist is not None else "")
-                if e is not latest:  # iki ok üst üste binince yazılar okunmuyor: yalnız son pas yazılır
+                if e is not latest:  # when two arrows overlap the text is unreadable: only the latest pass is labelled
                     continue
                 mid = ((pa_[0] + pb_[0]) // 2, (pa_[1] + pb_[1]) // 2 - 6)
                 cv2.putText(img, label, mid, cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 3, cv2.LINE_AA)
@@ -260,7 +260,7 @@ def render_run(run_dir: str | Path, video: str | Path | None = None, out: str | 
                 h, w = img.shape[:2]
                 cv2.rectangle(img, (0, 0), (w - 1, h - 1), (255, 0, 0), 12)
                 why = q[0].get("failed", "") if q else ""
-                label = f"ATILDI: {why}" if why else "ATILDI"
+                label = f"DROPPED: {why}" if why else "DROPPED"
                 cv2.rectangle(img, (w - 30 - 13 * len(label), h - 50), (w - 10, h - 14), (255, 0, 0), -1)
                 cv2.putText(img, label, (w - 22 - 13 * len(label), h - 24), cv2.FONT_HERSHEY_SIMPLEX,
                             0.7, (255, 255, 255), 2, cv2.LINE_AA)
@@ -273,11 +273,11 @@ def render_run(run_dir: str | Path, video: str | Path | None = None, out: str | 
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(description="Koşu tablolarından önizleme videosu üretir (modelsiz)")
+    p = argparse.ArgumentParser(description="Build a preview video from the run tables (no model)")
     p.add_argument("run", type=Path)
-    p.add_argument("--video", type=Path, help="report.json'daki yol yerine bu video")
+    p.add_argument("--video", type=Path, help="use this video instead of the path in report.json")
     p.add_argument("--out", type=Path)
-    p.add_argument("--radar", action="store_true", help="köşeye kuşbakışı radar (radar tablosu gerekir)")
+    p.add_argument("--radar", action="store_true", help="bird's-eye radar in the corner (needs the radar table)")
     a = p.parse_args(argv)
     print(render_run(a.run, a.video, a.out, radar=a.radar))
 

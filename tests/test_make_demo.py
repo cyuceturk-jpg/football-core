@@ -1,4 +1,4 @@
-"""scripts/make_demo.py: tabloyu kareye göre gruplama ve topun sahaya izdüşümü."""
+"""scripts/make_demo.py: grouping the table by frame and projecting the ball onto the pitch."""
 import importlib.util
 from pathlib import Path
 
@@ -17,7 +17,7 @@ def test_group_by_frame():
 
 
 def test_ball_on_pitch_inverts_homography():
-    H = np.array([[10.0, 1.0, 100.0], [0.5, 8.0, 50.0], [0.0, 0.001, 1.0]])   # saha m -> piksel
+    H = np.array([[10.0, 1.0, 100.0], [0.5, 8.0, 50.0], [0.0, 0.001, 1.0]])   # pitch m -> pixels
     p = H @ np.array([30.0, 20.0, 1.0])
     hrow = [{f"h{i}{j}": H[i, j] for i in range(3) for j in range(3)}]
     xy = md.ball_on_pitch([{"x": p[0] / p[2], "y": p[1] / p[2]}], hrow)

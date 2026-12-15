@@ -1,14 +1,14 @@
-"""Sonuçları diske yazma (docs/03: her pencere bitince yaz, sonra unut).
+"""Writing results to disk (write when each window finishes, then forget).
 
-Her tablo kendi klasörüne pencere başına bir Parquet parçası olarak yazılır:
+Each table is written to its own folder as one Parquet part per window:
 
-    runs/<koşu>/tracks/part-00000.parquet
-    runs/<koşu>/tracks/part-00001.parquet
-    runs/<koşu>/events/part-00000.parquet
+    runs/<run>/tracks/part-00000.parquet
+    runs/<run>/tracks/part-00001.parquet
+    runs/<run>/events/part-00000.parquet
 
-Neden parça parça: işlem yarıda kesilirse yazılmış pencereler kaybolmaz ve
-hafızada hiçbir zaman tüm maçın tablosu birikmez. Sonradan DuckDB ya da
-pyarrow ile `runs/<koşu>/tracks/*.parquet` tek tablo gibi okunur.
+Why part by part: if the process is interrupted, the windows already written are not lost, and the
+table of the whole match is never accumulated in memory. Afterwards DuckDB or pyarrow can read
+`runs/<run>/tracks/*.parquet` as one table.
 """
 
 from __future__ import annotations
@@ -36,15 +36,15 @@ class ParquetSink:
         self.rows_written[table_name] = self.rows_written.get(table_name, 0) + len(rows)
 
     def read(self, table_name: str) -> pa.Table:
-        """Bir tablonun tüm parçalarını okur (analiz/test için)."""
+        """Read all parts of a table (for analysis/tests)."""
         return pq.read_table(self.run_dir / table_name)
 
 
 def read_run_table(run_dir: str | Path, table: str) -> dict[str, list] | None:
-    """Bir koşunun tablosunu (tüm pencere parçaları birlikte) sütun sözlüğü olarak okur.
+    """Read a run's table (all window parts together) as a dictionary of columns.
 
-    Tablo hiç yazılmamışsa None döner. Sonradan çalışan araçlar (radar, stats,
-    passes) bunu kullanır; akış sırasında tüm tablo okunmaz.
+    Returns None if the table was never written. Tools that run afterwards (radar, stats,
+    passes) use this; during streaming the whole table is not read.
     """
     files = sorted(Path(run_dir, table).glob("*.parquet"))
     return pq.read_table([str(f) for f in files]).to_pydict() if files else None

@@ -1,16 +1,16 @@
-"""Maç raporu iskeleti: bir koşudan tek dosyalık, dış bağımlılıksız, PDF'e yazdırılabilir HTML.
+"""Match report skeleton: a single-file HTML from one run, with no external dependencies, printable to PDF.
 
-İçerik: klip bilgisi, takım karşılaştırması (top sahipliği, pas), oyuncu (iz) tablosu, saha radarından
-bir kare, takım ısı haritaları ve "bilinen sınırlar" kutusu. Tüm sayılar koşu tablolarından hesaplanır;
-radar/pas yoksa üretilir (homografi noktaları `configs/homography/<klip>.yaml`).
+Contents: clip info, team comparison (possession, passes), a player (track) table, one frame of the pitch
+radar, team heat maps and a "known limitations" box. All numbers are computed from the run tables; the
+radar/passes are produced if missing (homography points `configs/homography/<clip>.yaml`).
 
-Metinler `TEXT` sözlüğünde tek yerde (TR/EN). Her dosya tek bir dili basar: `match_report.en.html` ve
-`match_report.tr.html` (dil düğmesi ve JS yok); yazdırma A4 tek sayfa.
+The texts live in one place, the `TEXT` dictionary (TR/EN). Each file prints a single language:
+`match_report.en.html` and `match_report.tr.html` (no language button and no JS); prints as one A4 page.
 
-Kullanım:
-    futbol-report my_clip                        # en yeni koşu -> runs/<koşu>/match_report.en.html + match_report.tr.html
-    futbol-report runs/<koşu> --lang en --measured measured.json   # tek dil; accuracy json optional
-UYARI: veri yayın görüntüsünden (yalnız Ar-Ge); metre değerleri YAKLAŞIKTIR, "iz" bir oyuncu değildir.
+Usage:
+    futbol-report my_clip                        # newest run -> runs/<run>/match_report.en.html + match_report.tr.html
+    futbol-report runs/<run> --lang en --measured measured.json   # one language; accuracy json optional
+WARNING: the data comes from broadcast footage (R&D only); metre values are APPROXIMATE, a "track" is not a player.
 """
 
 from __future__ import annotations
@@ -31,9 +31,9 @@ from futbol.names import player_names
 from futbol.radar import L, W, excluded_track_ids, pitch_lines, project
 from futbol.stats import heatmap, smooth_track, track_distance
 
-SPRINT_MS = 7.0        # 25,2 km/s
+SPRINT_MS = 7.0        # 25.2 km/h
 SPRINT_MIN_S = 1.0
-MIN_TRACK_S = 10.0     # tabloya girecek en kısa iz
+MIN_TRACK_S = 10.0     # shortest track that enters the table
 ACCENT = {0: "#2f6fdb", 1: "#d9480f"}
 TEAM_ID = {0: "A", 1: "B"}
 
@@ -78,7 +78,7 @@ class ReportOptions:
     extra_limits: tuple[tuple[str, str], ...] = ()
 
 
-# --------------------------------------------------------------------------------------- metinler
+# ------------------------------------------------------------------------------------------- texts
 TEXT: dict[str, dict[str, str]] = {
     "tr": {
         "title": "Maç Raporu (iskelet)",
@@ -178,19 +178,19 @@ def linkify(text: str) -> str:
     return re.sub(r"(https?://[^\s<]*[^\s<.,;:)])", r'<a href="\1">\1</a>', html.escape(text, quote=False))
 
 
-# ------------------------------------------------------------------------------------------ veri
+# ------------------------------------------------------------------------------------------- data
 def find_run(arg: str, runs_dir: Path = Path("runs")) -> Path:
     p = Path(arg)
     if p.is_dir() and (p / "report.json").exists():
         return p
     cands = [d for d in runs_dir.glob(f"{p.stem}-*") if (d / "report.json").exists() and (d / "team_frames").exists()]
     if not cands:
-        raise SystemExit(f"koşu bulunamadı: {arg} (runs/{p.stem}-* ve team_frames tablosu aranıyor)")
+        raise SystemExit(f"run not found: {arg} (looked for runs/{p.stem}-* with a team_frames table)")
     return max(cands, key=lambda d: d.name)
 
 
 def ensure_analysis(run: Path, points: Path | None) -> None:
-    """Radar, pas ve istatistik tablolarını üretir (her seferinde; hepsi saniyeler sürer)."""
+    """Build the radar and pass tables (every time; each takes seconds)."""
     from futbol.passes import detect_passes, write_passes
     from futbol.radar import build_radar
 
@@ -198,13 +198,13 @@ def ensure_analysis(run: Path, points: Path | None) -> None:
     stem = Path(rep["video"]).stem
     pts = points or Path("configs/homography") / f"{stem}.yaml"
     if not pts.exists():
-        raise SystemExit(f"homografi noktaları yok: {pts}")
+        raise SystemExit(f"homography points file missing: {pts}")
     build_radar(run, pts)
     write_passes(run, detect_passes(run))
 
 
 def team_colors(run: Path) -> dict[int, str]:
-    """Takım başına forma rengi (appearance Lab medyanı -> #rrggbb)."""
+    """Shirt colour per team (appearance Lab median -> #rrggbb)."""
     import cv2
 
     tf = read_run_table(run, "team_frames")
@@ -242,7 +242,7 @@ def collect(run: Path, options: ReportOptions | None = None) -> dict[str, Any]:
     team_of = {i: int(np.bincount(v).argmax()) for i, v in votes.items()}
     team_at = {(f, i): t for f, i, t in zip(tf["frame"], tf["track_id"], tf["team"])}
 
-    # --- top sahipliği (A/B), sahibi bilinen karelerden
+    # --- ball possession (A/B), from frames with a known owner
     own = {0: 0, 1: 0}
     n_ball = len(ball["frame"]) if ball else 0
     for f, o, s in zip(ball["frame"], ball["owner"], ball["suspicious"]) if ball else []:
@@ -253,7 +253,7 @@ def collect(run: Path, options: ReportOptions | None = None) -> dict[str, Any]:
     known = sum(own.values())
     n_frames = int(rep["frames"])
 
-    # --- paslar
+    # --- passes
     passes = json.loads(json.dumps(_read_passes(run)))
     by_team = {t: {"ok": 0, "short": 0, "long": 0, "lost": 0} for t in (0, 1)}
     given: dict[int, list[int]] = {}
@@ -261,16 +261,16 @@ def collect(run: Path, options: ReportOptions | None = None) -> dict[str, Any]:
         t = {"A": 0, "B": 1}.get(e["from_team"])
         if t is None:
             continue
-        if e["result"] == "isabetli_pas":
+        if e["result"] == "completed_pass":
             by_team[t]["ok"] += 1
-            by_team[t]["short" if e["length"] != "uzun" else "long"] += 1
+            by_team[t]["short" if e["length"] != "long" else "long"] += 1
             given.setdefault(int(e["from_track"]), [0, 0, 0])[0] += 1
             given.setdefault(int(e["to_track"]), [0, 0, 0])[1] += 1
-        elif e["result"] == "top_kaybi":
+        elif e["result"] == "turnover":
             by_team[t]["lost"] += 1
             given.setdefault(int(e["from_track"]), [0, 0, 0])[2] += 1
 
-    # --- iz başına mesafe, hız, sprint
+    # --- distance, speed, sprints per track
     tid = np.array(radar["track_id"])
     tt = np.array(radar["t"])
     xy = np.c_[radar["px"], radar["py"]]
@@ -293,7 +293,7 @@ def collect(run: Path, options: ReportOptions | None = None) -> dict[str, Any]:
         o = np.argsort(tt[m])
         sprints, sprint_m = sprint_fn(tt[m][o], xy[m][o], fps)
         g = given.get(int(i), [0, 0, 0])
-        rows.append({"track": int(i), "name": names.get(int(i), f"iz {int(i)}"), "team": team,
+        rows.append({"track": int(i), "name": names.get(int(i), f"track {int(i)}"), "team": team,
                      "dist": d["distance_m"], "dur": d["duration_s"],
                      "avg": 3.6 * d["distance_m"] / max(d["duration_s"], 1e-6), "vmax": 3.6 * d["max_speed_ms"],
                      "sprints": sprints, "sprint_m": sprint_m, "given": g[0], "recv": g[1], "lost": g[2]})
@@ -323,7 +323,7 @@ def _read_passes(run: Path) -> list[dict[str, Any]]:
 
 def _sprints(t: np.ndarray, xy: np.ndarray, fps: float, sprint_ms: float = SPRINT_MS,
              sprint_min_s: float = SPRINT_MIN_S) -> tuple[int, float]:
-    """Yumuşatılmış hızı sprint_ms üstünde, en az sprint_min_s süren bölümler: (sayı, mesafe m)."""
+    """Stretches with smoothed speed above sprint_ms lasting at least sprint_min_s: (count, distance in m)."""
     if len(t) < 3:
         return 0, 0.0
     s = smooth_track(t, xy, fps, 1.0)
@@ -342,7 +342,7 @@ def _sprints(t: np.ndarray, xy: np.ndarray, fps: float, sprint_ms: float = SPRIN
     return n, dist
 
 
-# ------------------------------------------------------------------------------------ görseller
+# ----------------------------------------------------------------------------------------- images
 def _pitch_svg_lines() -> str:
     out = []
     for ln in pitch_lines():
@@ -353,7 +353,7 @@ def _pitch_svg_lines() -> str:
 
 def radar_svg(d: dict[str, Any], run: Path,
               ball_to_pitch: Callable[[float, float], tuple[float, float]] | None = None) -> tuple[str, float]:
-    """Orta kareye yakın, en çok oyuncunun göründüğü kare için kuşbakışı SVG."""
+    """Bird's-eye SVG for the frame near the middle where the most players are visible."""
     radar, tf, ball = d["radar"], d["tf"], d["ball"]
     fps = d["fps"]
     by_f: dict[int, list[int]] = {}
@@ -373,7 +373,7 @@ def radar_svg(d: dict[str, Any], run: Path,
         t = at.get((f0, i), d["team_of"].get(i, 2))
         col = d["colors"].get(t, "#9aa3ad")
         dots.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="1.25" fill="{col}" stroke="#1f2933" stroke-width=".35"/>')
-    # top: görüntü noktasını homografiyle sahaya izdüşür
+    # ball: project the image point onto the pitch with the homography
     hom = read_run_table(run, "homography")
     bx = None
     if ball_to_pitch is not None and ball:
@@ -403,7 +403,7 @@ def radar_svg(d: dict[str, Any], run: Path,
 
 
 def heat_png(h: np.ndarray, color: str, px_per_m: int = 5) -> str:
-    """Açık temada ısı haritası: beyaz -> takım rengi; saha çizgileri gri. Base64 PNG."""
+    """Heat map for a light theme: white -> team colour; grey pitch lines. Base64 PNG."""
     import cv2
 
     hh = cv2.resize(h / max(h.max(), 1e-9), (int(L * px_per_m), int(W * px_per_m)), interpolation=cv2.INTER_CUBIC)
@@ -418,7 +418,7 @@ def heat_png(h: np.ndarray, color: str, px_per_m: int = 5) -> str:
     return "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode()
 
 
-# --------------------------------------------------------------------------------------- HTML
+# ------------------------------------------------------------------------------------------- HTML
 EXP_CSS = (".exp{display:inline-block;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;"
            "border:1px solid #f0c36d;background:#fff7e6;color:#8a5a00;border-radius:99px;padding:0 6px;margin-left:4px;vertical-align:middle}")
 
@@ -482,7 +482,7 @@ def render(d: dict[str, Any], run: Path, lang: str, clip: str, measured: dict[st
     cov = 100 * known / max(d["n_ball"], 1) if d["n_ball"] else 0.0
     cov_frames = 100 * known / max(d["n_frames"], 1)
     team_name = {t: html.escape(texts[lang]["team_n"].format(n=TEAM_ID[t])) for t in (0, 1)}
-    # forma rengi adı (Türkçe, names.py ile aynı kaynak): "Beyaz Player1" -> "Beyaz"
+    # shirt colour name (same source as names.py): "White Player1" -> "White"
     pn = {t: next((r["name"].split(" Player")[0] for r in rows if r["team"] == t), "") for t in (0, 1)}
 
     def pct_text(v: float) -> str:               # Turkish writes the sign first: %63; English: 63%
@@ -573,11 +573,11 @@ def build_report(run: Path, out: Path | None = None, lang: str | None = None, po
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(description="Tek sayfalık HTML maç raporu: match_report.en.html + match_report.tr.html")
-    p.add_argument("clip", help="klip adı (ör. my_clip) ya da koşu klasörü")
-    p.add_argument("--lang", choices=LANGS, help="yalnız bu dili üret (varsayılan: ikisi)")
-    p.add_argument("--out", type=Path, help="çıktı dosyası; yalnız --lang ile")
-    p.add_argument("--points", type=Path, help="homografi noktaları (varsayılan configs/homography/<klip>.yaml)")
+    p = argparse.ArgumentParser(description="One-page HTML match report: match_report.en.html + match_report.tr.html")
+    p.add_argument("clip", help="clip name (e.g. my_clip) or run folder")
+    p.add_argument("--lang", choices=LANGS, help="write only this language (default: both)")
+    p.add_argument("--out", type=Path, help="output file; only with --lang")
+    p.add_argument("--points", type=Path, help="homography points (default configs/homography/<clip>.yaml)")
     p.add_argument("--measured", type=Path, help='json with {"ball_wrong", "ball_total", "ball_found"}; omitted: "not measured"')
     a = p.parse_args(argv)
     if a.out and not a.lang:

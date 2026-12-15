@@ -26,14 +26,14 @@ def test_every_timestamp_owned_exactly_once(duration, fps):
     times = [i / fps for i in range(int(duration * fps))]
     windows = _run_windower(times)
     owned = [r["t"] for w in windows for r in w.records if w.owns(r["t"])]
-    assert sorted(owned) == times  # kayıp yok, çift yok
+    assert sorted(owned) == times  # nothing lost, nothing doubled
 
 
 def test_windows_overlap_and_have_expected_span():
     times = [i / 25 for i in range(int(80 * 25))]
     windows = _run_windower(times)
     assert [w.start for w in windows] == [0.0, 25.0, 50.0]
-    # örtüşme: pencere 1, pencere 0'ın son 5 saniyesini de görür
+    # overlap: window 1 also sees the last 5 seconds of window 0
     w1_times = [r["t"] for r in windows[1].records]
     assert min(w1_times) == pytest.approx(25.0)
     assert max(w1_times) < 55.0
@@ -43,7 +43,7 @@ def test_windows_overlap_and_have_expected_span():
 def test_windower_memory_is_bounded():
     w = SlidingWindower(30.0, 25.0)
     peak = 0
-    for i in range(int(600 * 25)):  # 10 dakika
+    for i in range(int(600 * 25)):  # 10 minutes
         list(w.push({"t": i / 25}))
         peak = max(peak, len(w))
     assert peak <= 30 * 25 + 1
@@ -89,7 +89,7 @@ def test_video_source_downscale_and_limit(clip):
 def test_pipeline_end_to_end_writes_each_frame_once(clip, tmp_path):
     with VideoFileSource(clip, hwaccel=False) as src:
         sink = ParquetSink(tmp_path / "run")
-        # küçük pencere ile birden çok pencere ve örtüşme oluşsun
+        # a small window so that several windows and an overlap occur
         stats = Pipeline(src, sink, window_length_s=1.5, window_step_s=1.0).run()
     table = sink.read("frames").to_pydict()
     assert stats.frames == 100

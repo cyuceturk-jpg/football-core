@@ -1,4 +1,4 @@
-"""Top sahiplik boşluğu doldurma ve döşemeli (tiled) tespit."""
+"""Ball possession gap filling and tiled detection."""
 
 import math
 
@@ -14,7 +14,7 @@ FPS = 25
 
 
 def _window(frames, balls, players, bad=(), start=0.0, end=math.inf, commit_end=math.inf):
-    """frames: kare listesi; balls: {kare: (x, y)}; players: {kare: [(id, foot_x, foot_y)]}."""
+    """frames: list of frames; balls: {frame: (x, y)}; players: {frame: [(id, foot_x, foot_y)]}."""
     t = lambda f: f / FPS  # noqa: E731
     tables = {
         "frames": [{"t": t(f), "frame": f} for f in frames],
@@ -41,20 +41,20 @@ def _run(stage, tw, ctx=None):
 
 
 FR = list(range(40))
-P5 = {f: [(5, 100 + f, 100), (7, 400, 300)] for f in FR}   # oyuncu 5 topu sürüyor
+P5 = {f: [(5, 100 + f, 100), (7, 400, 300)] for f in FR}   # player 5 dribbles the ball
 
 
 def test_gap_filled_when_same_player_before_and_after():
-    balls = {f: (102 + f, 98) for f in FR if not 10 <= f < 30}  # 0,8 sn kayıp
+    balls = {f: (102 + f, 98) for f in FR if not 10 <= f < 30}  # 0.8 s lost
     rows = _run(BallPossessionStage(max_gap_s=2.5), _window(FR, balls, P5))
     assert all(rows[f]["source"] == "possession" and rows[f]["owner"] == 5 for f in range(10, 30))
-    assert rows[15]["x"] == pytest.approx(115)                  # oyuncunun ayak noktası
+    assert rows[15]["x"] == pytest.approx(115)                  # the player's foot point
     assert rows[9]["source"] == "detected" and rows[9]["owner"] == 5
 
 
 def test_no_fill_for_other_player_long_gap_or_dropped_frame():
     balls = {f: (102 + f, 98) for f in FR if f < 10}
-    balls.update({f: (400, 298) for f in FR if f >= 30})       # top oyuncu 7'de çıkıyor
+    balls.update({f: (400, 298) for f in FR if f >= 30})       # the ball reappears at player 7
     assert set(_run(BallPossessionStage(), _window(FR, balls, P5))) == set(FR) - set(range(10, 30))
 
     balls = {f: (102 + f, 98) for f in FR if not 10 <= f < 30}
@@ -73,9 +73,9 @@ def test_far_ball_has_no_owner():
 def test_gap_across_window_boundary_uses_carried_anchor():
     stage, ctx = BallPossessionStage(), _ctx()
     balls = {f: (102 + f, 98) for f in FR if not 15 <= f < 25}
-    # Pencere 0: kare 0-19'u görür, 0-14'ün sahibi (sahiplik sonu = kare 15).
+    # Window 0: sees frames 0-19, owns 0-14 (ownership end = frame 15).
     _run(stage, _window(list(range(20)), balls, P5, commit_end=15 / FPS), ctx)
-    # Pencere 1: kare 15'ten başlar; boşluğun başını (kare 14) göremez, çapa taşınır.
+    # Window 1: starts at frame 15; cannot see the start of the gap (frame 14), the anchor is carried.
     rows = _run(stage, _window(list(range(15, 40)), balls, P5, start=15 / FPS), ctx)
     assert all(rows[f]["source"] == "possession" for f in range(15, 25))
 
@@ -86,7 +86,7 @@ def test_max_gap_must_fit_in_window_overlap():
 
 
 class WhiteBoxDetector:
-    """Görüntüdeki beyaz bölgenin kutusunu 'kişi' olarak döndürür."""
+    """Returns the box of the white region in the image as a 'person'."""
 
     def detect(self, image):
         ys, xs = np.where(image[..., 0] > 200)
@@ -98,12 +98,12 @@ class WhiteBoxDetector:
 
 def test_tiled_detector_maps_back_and_dedupes():
     img = np.zeros((360, 640, 3), np.uint8)
-    img[40:60, 300:310] = 255                                  # üst yarıda küçük oyuncu
+    img[40:60, 300:310] = 255                                  # small player in the upper half
     det = TiledDetector(WhiteBoxDetector(), rows=(0.0, 0.5), cols=3, overlap=0.2)
     tiles = det.tiles(640, 360)
     assert tiles[0][0] == 0 and tiles[-1][2] == 640 and all(t[3] == 180 for t in tiles)
     d = det.detect(img)
-    assert len(d) == 1                                         # tüm kare + parça: tek kutu
+    assert len(d) == 1                                         # whole frame + tile: one box
     np.testing.assert_allclose(d.xyxy[0], [300, 40, 310, 60])
 
 
@@ -133,15 +133,15 @@ def test_tiled_detector_every_n_runs_tiles_on_alternate_frames():
         before = base.calls
         assert len(det.detect(img)) == 1
         calls.append(base.calls - before)
-    assert calls == [4, 1, 4, 1]                                # tüm kare + 3 parça, sonra yalnız tüm kare
+    assert calls == [4, 1, 4, 1]                                # whole frame + 3 tiles, then the whole frame only
 
 
 def test_tiled_detector_auto_band_starts_at_grass_top():
     img = np.zeros((360, 640, 3), np.uint8)
-    img[:] = (90, 90, 90)                                      # tribün (gri)
-    img[120:] = (40, 140, 50)                                  # çim karenin 1/3'ünden başlıyor
+    img[:] = (90, 90, 90)                                      # stands (grey)
+    img[120:] = (40, 140, 50)                                  # grass starts at 1/3 of the frame
     det = TiledDetector(CountingDetector(), rows=(0.0, 0.35), cols=2, auto_band=True)
     top, bottom = det.band(img)
     assert abs(top - (1 / 3 - 0.08)) < 0.03 and abs(bottom - top - 0.35) < 1e-9
-    gray = np.full((360, 640, 3), 90, np.uint8)                # çim yok: sabit banda dön
+    gray = np.full((360, 640, 3), 90, np.uint8)                # no grass: fall back to the fixed band
     assert det.band(gray) == (0.0, 0.35)

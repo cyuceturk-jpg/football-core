@@ -1,8 +1,8 @@
-"""Görsel kontrol: tespit ve takip kutularını çizilmiş önizleme videosu.
+"""Visual check: a preview video with the detection and tracking boxes drawn on it.
 
-Faz 0'da "nerede kırılıyor" sorusunun en hızlı cevabı gözle bakmak.
-Çalışma çözünürlüğünde yazılır (küçük dosya). Önizleme yazmak ek maliyettir,
-hız ölçümü yaparken kapatılmalı.
+Looking at it is the fastest answer to "where does it break".
+Written at working resolution (small file). Writing the preview costs extra time,
+so turn it off when measuring speed.
 """
 
 from __future__ import annotations
@@ -55,11 +55,11 @@ class PreviewStage:
         cv2.putText(img, f"{frame.t:7.2f}s  #{frame.index}", (10, 24), cv2.FONT_HERSHEY_SIMPLEX,
                     0.7, (255, 255, 255), 2, cv2.LINE_AA)
         if not ctx.state.get("frame_ok", True):
-            # Kare filtresi bu kareyi istatistikten çıkardı: kırmızı çerçeve + sebep.
+            # The frame filter excluded this frame from the statistics: red border + reason.
             h, w = img.shape[:2]
             cv2.rectangle(img, (0, 0), (w - 1, h - 1), (255, 0, 0), 12)
             why = ", ".join(ctx.state.get("frame_failed") or [])
-            label = f"ATILDI: {why}" if why else "ATILDI"
+            label = f"DROPPED: {why}" if why else "DROPPED"
             cv2.rectangle(img, (0, 34), (22 + 15 * len(label), 70), (255, 0, 0), -1)
             cv2.putText(img, label, (10, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2,
                         cv2.LINE_AA)

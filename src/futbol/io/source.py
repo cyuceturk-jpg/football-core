@@ -1,10 +1,10 @@
-"""Kare kaynakları (docs/03: "kare kaynağı soyutlanır").
+"""Frame sources ("the frame source is abstracted").
 
-Hattın geri kalanı yalnızca `FrameSource` arayüzünü görür. Bugün dosyadan
-okuyoruz; ileride canlı kamera (RTSP/PTZ) aynı arayüzle eklenecek.
+The rest of the pipeline sees only the `FrameSource` interface. Today we read
+from a file; a live camera (RTSP/PTZ) can be added later behind the same interface.
 
-Kareler tek tek üretilir ve tüketildikten sonra serbest kalır; 90 dakikanın
-tamamı asla hafızaya alınmaz.
+Frames are produced one at a time and released once consumed; the whole
+90 minutes is never held in memory.
 """
 
 from __future__ import annotations
@@ -19,18 +19,18 @@ import numpy as np
 
 @dataclass(frozen=True)
 class Frame:
-    index: int          # 0'dan başlayan kare sırası
-    t: float            # saniye cinsinden zaman damgası (pts tabanlı, değişken fps'e dayanıklı)
-    image: np.ndarray   # HxWx3, uint8, RGB (çalışma çözünürlüğünde)
+    index: int          # frame number, starting at 0
+    t: float            # timestamp in seconds (pts-based, robust to variable fps)
+    image: np.ndarray   # HxWx3, uint8, RGB (at working resolution)
 
 
 @dataclass(frozen=True)
 class SourceInfo:
-    width: int          # orijinal genişlik
-    height: int         # orijinal yükseklik
-    work_width: int     # üretilen karelerin genişliği
+    width: int          # original width
+    height: int         # original height
+    work_width: int     # width of the produced frames
     work_height: int
-    fps: float          # nominal fps (zaman hesabında pts kullanılır)
+    fps: float          # nominal fps (pts is used for timing)
     duration_s: float | None
     codec: str
     hwaccel: str | None
@@ -45,17 +45,17 @@ class FrameSource(Protocol):
 
 
 def _even(x: float) -> int:
-    """Çoğu dönüştürücü çift boyut ister."""
+    """Most encoders need even dimensions."""
     return max(2, int(round(x / 2)) * 2)
 
 
 class VideoFileSource:
-    """PyAV ile dosyadan akış halinde kare okur.
+    """Read frames from a file as a stream with PyAV.
 
-    hwaccel=True ise Mac'te VideoToolbox, NVIDIA'da CUDA (NVDEC) donanım
-    çözücüsü denenir; desteklenmezse yazılım çözücüye düşülür.
-    work_width verilirse kare FFmpeg içinde (swscale) küçültülür; bu,
-    numpy'da küçültmekten hem hızlı hem de bellek dostudur.
+    With hwaccel=True the VideoToolbox (Mac) or CUDA (NVDEC, NVIDIA) hardware
+    decoder is tried; if it is not supported, it falls back to the software decoder.
+    If work_width is given the frame is downscaled inside FFmpeg (swscale); this is
+    both faster and lighter on memory than downscaling in numpy.
     """
 
     def __init__(
@@ -110,7 +110,7 @@ class VideoFileSource:
         stream = self._stream
         t0: float | None = None
         if self._start_s:
-            # Anahtar kareye atlar; ardından istenen zamana kadar kareler atılır.
+            # Seeks to a keyframe; frames are then discarded until the requested time.
             self._container.seek(int(self._start_s / stream.time_base), stream=stream)
 
         index = 0

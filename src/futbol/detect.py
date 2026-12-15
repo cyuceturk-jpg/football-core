@@ -1,14 +1,14 @@
-"""Tespit aşaması: oyuncu (person) ve top (sports ball).
+"""Detection stage: players (person) and ball (sports ball).
 
-Lisans: RF-DETR kodu ve Nano/Small/Medium/Large ağırlıkları Apache-2.0
-(docs/05-lisanslar.md). XLarge/2XLarge modelleri ayrı lisanslı `rfdetr_plus`
-paketindedir ve KULLANILMAZ.
+Licence: the RF-DETR code and the Nano/Small/Medium/Large weights are Apache-2.0
+(see THIRD_PARTY.md). The XLarge/2XLarge models live in the separately licensed
+`rfdetr_plus` package and are NOT used.
 
-Faz 0'da COCO ile eğitilmiş hazır ağırlıklar kullanılıyor; futbola özel
-fine-tune (oyuncu/kaleci/hakem/antrenör/top/huni) Faz 1'de.
+Off-the-shelf COCO-trained weights work out of the box; a football-specific fine-tune
+(player/goalkeeper/referee/coach/ball/cone) can be passed with `weights`.
 
-Koordinatlar her zaman ORİJİNAL video pikseline çevrilerek yazılır; böylece
-çalışma çözünürlüğü değişse de sonraki aşamalar (kalibrasyon) etkilenmez.
+Coordinates are always converted to ORIGINAL video pixels before they are written, so later
+stages (calibration) are unaffected when the working resolution changes.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from futbol.io.source import Frame
 
 PERSON = "person"
 BALL = "ball"
-# Model sınıf adı -> (bizim sınıf, rol). COCO modeli rol bilmez; fine-tune modeli (docs/10) bilir.
+# Model class name -> (our class, role). The COCO model knows no roles; a fine-tuned model does.
 ROLES = ("player", "goalkeeper", "referee")
 _CLASS_MAP = {"person": (PERSON, ""), "sports ball": (BALL, ""), "ball": (BALL, ""),
               **{r: (PERSON, r) for r in ROLES}}
@@ -33,11 +33,11 @@ _CLASS_MAP = {"person": (PERSON, ""), "sports ball": (BALL, ""), "ball": (BALL, 
 
 @dataclass
 class Detections:
-    """Bir karedeki tespitler (orijinal piksel koordinatı)."""
+    """Detections in one frame (original pixel coordinates)."""
     xyxy: np.ndarray        # (N, 4) float32
     conf: np.ndarray        # (N,)
     cls: np.ndarray         # (N,) str: "person" / "ball"
-    role: np.ndarray | None = None   # (N,) str: "player"/"goalkeeper"/"referee"/""; COCO modelinde None
+    role: np.ndarray | None = None   # (N,) str: "player"/"goalkeeper"/"referee"/""; None for the COCO model
 
     def __len__(self) -> int:
         return len(self.conf)
@@ -48,20 +48,20 @@ class Detections:
 
 
 class Detector(Protocol):
-    """Model arka ucu arayüzü: ileride Core ML / ONNX / TensorRT de buna uyacak."""
+    """Model backend interface: Core ML / ONNX / TensorRT backends can follow it later."""
 
     def detect(self, image: np.ndarray) -> Detections: ...
 
 
 class RFDETRDetector:
-    SIZES = ("nano", "small", "medium", "large")  # yalnız Apache-2.0 olanlar
+    SIZES = ("nano", "small", "medium", "large")  # only the Apache-2.0 ones
 
     def __init__(self, size: str = "small", device: str | None = None, compile: bool = True,
                  dtype: str = "float16", models_dir: str | Path = "models",
                  person_threshold: float = 0.3, ball_threshold: float = 0.25,
                  weights: str | Path | None = None) -> None:
         if size not in self.SIZES:
-            raise ValueError(f"RF-DETR boyutu {self.SIZES} içinden olmalı (lisans nedeniyle).")
+            raise ValueError(f"RF-DETR size must be one of {self.SIZES} (licence reasons).")
         os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
         import rfdetr
 
@@ -77,8 +77,8 @@ class RFDETRDetector:
             model = cls.from_checkpoint(str(weights), device=self.device, **_checkpoint_kwargs(weights))
             names = {str(n) for n in model.class_names}
             if not names & {"ball", "sports ball"} or not names & {"person", "player"}:
-                raise ValueError(f"{weights}: beklenen sınıflar yok (top ve oyuncu/kişi); modelde: {sorted(names)}")
-        # Derlenmiş, optimize çıkarım kopyası; kaynak modeli bellekten bırak (8 GB RAM).
+                raise ValueError(f"{weights}: expected classes missing (ball and player/person); model has: {sorted(names)}")
+        # Compiled, optimized inference copy; release the source model from memory (8 GB RAM).
         self._predictor = model.inference(compile=compile, dtype=dtype)
         del model
         self.thresholds = {PERSON: person_threshold, BALL: ball_threshold}
@@ -89,8 +89,8 @@ class RFDETRDetector:
         d = self._predictor.predict(image, threshold=self._min_thr)
         if len(d) == 0:
             return Detections(np.zeros((0, 4), np.float32), np.zeros(0, np.float32), np.zeros(0, "<U6"))
-        # Dikkat: RF-DETR COCO'nun 1 tabanlı resmi ID'lerini kullanır (person=1, sports ball=37);
-        # class_names listesinin sırasıyla eşlemek yanlış. Modelin döndürdüğü sınıf adını kullan.
+        # Note: RF-DETR uses COCO's 1-based official IDs (person=1, sports ball=37);
+        # mapping by the order of the class_names list is wrong. Use the class name the model returns.
         names = d.data.get("class_name")
         if names is None:
             from rfdetr.assets.coco_classes import COCO_CLASSES
@@ -99,13 +99,13 @@ class RFDETRDetector:
 
 
 def _checkpoint_kwargs(weights: str | Path) -> dict[str, Any]:
-    """Eğitim çözünürlüğü: `checkpoint_best_total.pth` bunu saklamaz; yanındaki train_info.json'dan,
-    orada boşsa (Colab defteri `RESOLUTION=None` yazabiliyor) training_config.json'dan okunur."""
+    """Training resolution: `checkpoint_best_total.pth` does not store it; it is read from the neighbouring
+    train_info.json, or, if empty there (the Colab notebook can write `RESOLUTION=None`), from training_config.json."""
     for name in ("train_info.json", "training_config.json"):
         f = Path(weights).with_name(name)
         if f.exists():
             data = json.loads(f.read_text())
-            # training_config.json'da çözünürlük iç içe bir bölümde durur.
+            # In training_config.json the resolution sits in a nested section.
             res = data.get("resolution") or next(
                 (v["resolution"] for v in data.values() if isinstance(v, dict) and v.get("resolution")), None)
             if res:
@@ -115,10 +115,10 @@ def _checkpoint_kwargs(weights: str | Path) -> dict[str, Any]:
 
 def to_detections(xyxy: np.ndarray, conf: np.ndarray, names, thresholds: dict[str, float],
                   role_nms_iou: float = 0.7) -> Detections:
-    """Model çıktısını sınıf adlarına göre bizim sınıflara çevirir ve eşikler.
+    """Map model output to our classes by class name and apply the thresholds.
 
-    Rol sınıflı modelde aynı kişi iki rolle birden çıkabilir (DETR sorgusu iki sınıfa da puan verir):
-    kişiler arasında sınıftan bağımsız NMS uygulanır, en güvenli rol kalır.
+    With a role-class model the same person can appear with two roles at once (a DETR query scores both
+    classes): class-agnostic NMS is applied among persons and the most confident role is kept.
     """
     mapped = [_CLASS_MAP.get(str(n), ("", "")) for n in names]
     cls = np.array([m[0] for m in mapped], dtype="<U6")
@@ -135,7 +135,7 @@ def to_detections(xyxy: np.ndarray, conf: np.ndarray, names, thresholds: dict[st
 
 
 class DetectionStage:
-    """Her `every_n` karede bir tespit yapar; sonucu bağlama ve 'detections' tablosuna yazar."""
+    """Detects every `every_n` frames; writes the result to the context and the 'detections' table."""
     name = "detect"
 
     def __init__(self, detector: Detector, scale: tuple[float, float], every_n: int = 1,
@@ -143,8 +143,8 @@ class DetectionStage:
         self.detector = detector
         self.sx, self.sy = scale
         self.every_n = max(1, every_n)
-        # Top eşiği dedektörde "zayıf" eşiğe indirildiyse (histerezis, ball.py) bundan düşük güvenli
-        # top satırları `weak=True` yazılır; takipçi ve normal top seçimi onları görmez.
+        # If the ball threshold was lowered to a "weak" one in the detector (hysteresis, ball.py), ball rows
+        # with confidence below this are written with `weak=True`; the tracker and normal ball selection do not see them.
         self.ball_strong = ball_strong
 
     def process(self, frame: Frame, ctx) -> dict[str, list[dict[str, Any]]]:
@@ -165,7 +165,7 @@ class DetectionStage:
 
 
 def _nms(xyxy: np.ndarray, conf: np.ndarray, iou_thr: float, contain_thr: float = 0.8) -> np.ndarray:
-    """Basit NMS: tutulan indeksler (güvene göre azalan)."""
+    """Simple NMS: indices that are kept (in descending order of confidence)."""
     order = np.argsort(-conf)
     keep: list[int] = []
     area = (xyxy[:, 2] - xyxy[:, 0]) * (xyxy[:, 3] - xyxy[:, 1])
@@ -179,35 +179,35 @@ def _nms(xyxy: np.ndarray, conf: np.ndarray, iou_thr: float, contain_thr: float 
         y2 = np.minimum(xyxy[i, 3], xyxy[rest, 3])
         inter = np.clip(x2 - x1, 0, None) * np.clip(y2 - y1, 0, None)
         iou = inter / (area[i] + area[rest] - inter + 1e-9)
-        # Küçük kutu büyüğün içinde kalıyorsa da (parçada kesilmiş oyuncu) bastır.
+        # Also suppress a small box that lies inside a larger one (a player cut by a tile).
         ios = inter / (np.minimum(area[i], area[rest]) + 1e-9)
         order = rest[(iou <= iou_thr) & (ios <= contain_thr)]
     return np.array(keep, int)
 
 
 class TiledDetector:
-    """Tüm kare + bir bandın örtüşen parçaları; sonuçlar NMS ile birleştirilir.
+    """Whole frame + overlapping tiles of a band; results are merged with NMS.
 
-    RF-DETR kareyi kendi kare girişine küçültür (Small: 512x512). 1280x720 karede uzak
-    kenardaki 15-25 px oyuncu modele ~8-13 px gider. Bandı (ör. üst yarı) 3 parçaya
-    bölmek bu oyuncuları modele ~2 kat büyük verir. Maliyet: parça sayısı + 1 çıkarım.
+    RF-DETR shrinks the frame to its own square input (Small: 512x512). In a 1280x720 frame a
+    15-25 px player on the far side reaches the model at ~8-13 px. Splitting the band (e.g. the
+    upper half) into 3 tiles gives the model these players ~2x larger. Cost: number of tiles + 1 inferences.
     """
 
     def __init__(self, base: Detector, rows: tuple[float, float] = (0.0, 0.5), cols: int = 3,
                  overlap: float = 0.2, iou_thr: float = 0.5, every_n: int = 1,
                  auto_band: bool = False) -> None:
         if not 0 <= rows[0] < rows[1] <= 1:
-            raise ValueError("tile_rows: 0 <= üst < alt <= 1")
+            raise ValueError("tile_rows: 0 <= top < bottom <= 1")
         self.base, self.rows, self.cols, self.overlap, self.iou_thr = base, rows, cols, overlap, iou_thr
-        # every_n: parçalar yalnız her n karede bir (arada yalnız tüm kare). auto_band: bant,
-        # saha maskesinin üst kenarından (uzak taç çizgisi) başlar; yükseklik = rows[1] - rows[0].
+        # every_n: tiles only every n frames (the full frame alone in between). auto_band: the band
+        # starts at the upper edge of the pitch mask (far touchline); height = rows[1] - rows[0].
         self.every_n, self.auto_band = max(1, every_n), auto_band
         self._count = 0
         self.name = (f"{getattr(base, 'name', 'det')}+tiles{cols}"
                      + (f"/{self.every_n}" if self.every_n > 1 else "") + ("+auto" if auto_band else ""))
 
     def band(self, image: np.ndarray) -> tuple[float, float]:
-        """Döşenecek bant (kare yüksekliği oranı). auto_band: çimin başladığı satırın biraz üstünden."""
+        """Band to tile (fraction of frame height). auto_band: starts a little above the row where grass begins."""
         if not self.auto_band:
             return self.rows
         import cv2
@@ -220,7 +220,7 @@ class TiledDetector:
         if not len(hit):
             return self.rows
         height = self.rows[1] - self.rows[0]
-        top = max(0.0, hit[0] / 90 - 0.08)        # uzak kenardaki oyuncunun başı çimin üstünde kalır
+        top = max(0.0, hit[0] / 90 - 0.08)        # the head of a player on the far side stays above the grass
         top = min(top, 1.0 - height)
         return top, top + height
 
@@ -245,7 +245,7 @@ class TiledDetector:
             if not len(d):
                 continue
             b = d.xyxy + np.array([x0, y0, x0, y0], np.float32)
-            # Parçanın iç kenarına değen kutu kesik olabilir: at (komşu parça ya da tüm kare görür).
+            # A box touching an inner tile edge may be cut off: drop it (a neighbouring tile or the full frame sees it).
             m = 2.0
             cut = (((b[:, 0] <= x0 + m) & (x0 > 0)) | ((b[:, 2] >= x1 - m) & (x1 < w))
                    | ((b[:, 1] <= y0 + m) & (y0 > 0)) | ((b[:, 3] >= y1 - m) & (y1 < h)))

@@ -1,8 +1,8 @@
-"""Top aşamasını kayıtlı bir koşunun tabloları üzerinde yeniden çalıştırır (model yok, saniyeler sürer).
+"""Re-run the ball stage on the tables of a saved run (no model, takes seconds).
 
-Parametre ayarı ve önce/sonra ölçümü için. Kullanım:
-    python scripts/ball_replay.py runs/<koşu> [--static-px 12] [--drift 0.3] [--no-static-flag]
-Not: tek pencere varsayar (klip <= pencere uzunluğu, 30 sn).
+For parameter tuning and before/after measurement. Usage:
+    python scripts/ball_replay.py runs/<run> [--static-px 12] [--drift 0.3] [--no-static-flag]
+Note: assumes a single window (clip <= window length, 30 s).
 """
 import argparse
 import glob
@@ -20,7 +20,7 @@ p.add_argument("run")
 p.add_argument("--static-px", type=float, default=12.0)
 p.add_argument("--drift", type=float, default=0.3)
 p.add_argument("--no-static-flag", action="store_true")
-p.add_argument("--dump", help="ball satırlarını bu JSON dosyasına yaz")
+p.add_argument("--dump", help="write the ball rows to this JSON file")
 a = p.parse_args()
 
 r = json.load(open(f"{a.run}/report.json"))

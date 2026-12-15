@@ -1,10 +1,10 @@
-"""Fine-tune veri setinden test klipleriyle aynı maçtan gelen videoları çıkarıp ayrı bir kopya üretir.
+"""Make a separate copy of the fine-tuning dataset without the videos from the same match as the test clips.
 
-Özgün veri setine dokunmaz. Çıktı klasörü RF-DETR'in beklediği yapıdadır
-(train/valid/test + _annotations.coco.json); görüntüler yer kaplamasın diye sabit bağ (hardlink)
-ile eklenir, olmazsa kopyalanır. `split.json`: bölüm başına kalan ve çıkarılan dosya adları.
+The original dataset is not touched. The output folder has the structure RF-DETR expects
+(train/valid/test + _annotations.coco.json); images are added as hard links so they take no extra
+space, or copied if that fails. `split.json`: the file names kept and removed per split.
 
-Kullanım:
+Usage:
     python scripts/make_finetune_split.py --dataset data/finetune/football-players-detection \
         --config exclude_videos.yaml --out data/finetune/football-players-detection-split
 """
@@ -21,12 +21,12 @@ import yaml
 
 
 def video_id(file_name: str) -> str:
-    """Dosya adının başındaki video kimliği: '2e57b9_7_7_png.rf.x.jpg' -> '2e57b9'."""
+    """The video ID at the start of the file name: '2e57b9_7_7_png.rf.x.jpg' -> '2e57b9'."""
     return Path(file_name).name.split("_")[0]
 
 
 def filter_coco(coco: dict, excluded: set[str]) -> tuple[dict, list[str]]:
-    """Çıkarılan videoların görüntü ve kutularını atar; (yeni coco, atılan dosya adları)."""
+    """Drop the images and boxes of the excluded videos; returns (new coco, removed file names)."""
     drop = {im["id"] for im in coco["images"] if video_id(im["file_name"]) in excluded}
     removed = [im["file_name"] for im in coco["images"] if im["id"] in drop]
     out = {**coco,
@@ -37,7 +37,7 @@ def filter_coco(coco: dict, excluded: set[str]) -> tuple[dict, list[str]]:
 
 def make_split(dataset: Path, excluded: set[str], out: Path) -> dict:
     if out.exists() and any(out.iterdir()):
-        raise SystemExit(f"{out} boş değil; başka bir --out ver")
+        raise SystemExit(f"{out} is not empty; give a different --out")
     summary, seen = {}, set()
     for split in ("train", "valid", "test"):
         ann = dataset / split / "_annotations.coco.json"
@@ -56,9 +56,9 @@ def make_split(dataset: Path, excluded: set[str], out: Path) -> dict:
         summary[split] = {"kept": sorted(im["file_name"] for im in coco["images"]),
                           "removed": sorted(removed), "annotations": len(coco["annotations"])}
     if not summary:
-        raise SystemExit(f"{dataset} altında COCO bölümü yok")
+        raise SystemExit(f"no COCO split under {dataset}")
     if excluded - seen:
-        raise SystemExit(f"veri setinde hiç bulunmayan video kimliği: {sorted(excluded - seen)}")
+        raise SystemExit(f"video IDs not found in the dataset: {sorted(excluded - seen)}")
     (out / "split.json").write_text(json.dumps({"excluded_videos": sorted(excluded), **summary}, indent=1))
     return summary
 
@@ -71,7 +71,7 @@ def main(argv: list[str] | None = None) -> None:
     a = p.parse_args(argv)
     excluded = set(yaml.safe_load(a.config.read_text())["exclude"])
     for split, s in make_split(a.dataset, excluded, a.out).items():
-        print(f"{split}: {len(s['kept'])} kare kaldı, {len(s['removed'])} çıkarıldı, {s['annotations']} kutu")
+        print(f"{split}: {len(s['kept'])} frames kept, {len(s['removed'])} removed, {s['annotations']} boxes")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Top histerezisi (ball.py) ve saha dışı görevli elemesi (radar.py)."""
+"""Ball hysteresis (ball.py) and off-pitch official exclusion (radar.py)."""
 import math
 
 import numpy as np
@@ -15,8 +15,8 @@ def _det(f, x, y, conf, weak):
 
 
 def _play(hysteresis, **kw):
-    # Güvenilir top kareler 0-5'te 20 px/kare ilerliyor; 6. karede yalnız zayıf adaylar var:
-    # biri beklenen yerde (x=320), biri çok uzakta.
+    # The trusted ball advances 20 px/frame over frames 0-5; frame 6 has only weak candidates:
+    # one at the expected place (x=320), one far away.
     dets = [_det(f, 200 + 20 * f, 500, 0.6, False) for f in range(6)]
     dets += [_det(6, 320, 500, 0.12, True), _det(6, 1500, 200, 0.14, True)]
     tb = {"frames": [{"t": f / 25, "frame": f} for f in range(8)], "frame_quality": [], "camera": [],
@@ -44,17 +44,17 @@ def test_hysteresis_rejects_far_weak_candidate():
 def test_outside_distance_and_officials():
     assert np.allclose(outside_distance(np.array([50.0, -3.0, 110.0]), np.array([30.0, 10.0, 70.0])),
                        [0.0, 3.0, math.hypot(5.0, 2.0)])
-    rows = ([{"t": i, "track_id": 1, "px": 50.0, "py": 70.5} for i in range(10)]      # 2,5 m dışarıda
-            + [{"t": i, "track_id": 2, "px": 50.0, "py": 69.0} for i in range(10)]    # çizginin 1 m dışı
-            + [{"t": i, "track_id": 3, "px": 50.0, "py": 72.0} for i in range(10)])   # oyuncu rolü
+    rows = ([{"t": i, "track_id": 1, "px": 50.0, "py": 70.5} for i in range(10)]      # 2.5 m outside
+            + [{"t": i, "track_id": 2, "px": 50.0, "py": 69.0} for i in range(10)]    # 1 m outside the line
+            + [{"t": i, "track_id": 3, "px": 50.0, "py": 72.0} for i in range(10)])   # player role
     roles = {1: "referee", 2: "referee", 3: "player"}
     out = outside_officials(roles, rows, margin_m=2.0)
-    assert [o["track_id"] for o in out] == [1]       # yan hakem (2) içeride kalır, oyuncuya dokunulmaz
+    assert [o["track_id"] for o in out] == [1]       # the assistant referee (2) stays in, the player is untouched
     assert track_roles({"track_id": [1, 1, 2], "role": ["referee", "referee", ""]}) == {1: "referee"}
 
 
 def _static_ball(unflag_near):
-    # Top 6 kare boyunca yerinde duruyor (sabit aday); biri ayağının dibinde oyuncu var.
+    # The ball stays in place for 6 frames (static candidate); a player stands right at its foot.
     dets = [_det(f, 400, 468, 0.5, False) for f in range(6)]
     trk = [{"t": f / 25, "frame": f, "track_id": 7, "x1": 380, "y1": 420, "x2": 410, "y2": 470,
             "foot_x": 395, "foot_y": 470, "conf": 0.9} for f in range(6)]
@@ -72,7 +72,7 @@ def test_static_ball_at_player_feet_is_not_suspicious_only_when_rule_on():
 
 
 def _team_tables():
-    """4 beyaz, 4 koyu iz; iz 20 koyu ama ortasında belirsiz (orta ton) renk; iz 30 hakem rolü, beyaz."""
+    """4 white, 4 dark tracks; track 20 is dark but has an ambiguous (mid-tone) colour in the middle; track 30 has the referee role, white."""
     import itertools
 
     rows, trk = [], []
@@ -81,7 +81,7 @@ def _team_tables():
         for f in range(100):
             rows.append({"t": f / 25, "frame": f, "track_id": tid, "L": L, "a": 125.0, "b": 128.0, "n": 50})
             trk.append({"t": f / 25, "frame": f, "track_id": tid, "role": "player"})
-    for f in range(100):          # iz 20: koyu, kareler 30-70'te belirsiz ton (A ve B'ye eşit uzak)
+    for f in range(100):          # track 20: dark, frames 30-70 an ambiguous tone (equally far from A and B)
         L = 188.0 if 30 <= f < 70 else 130.0
         rows.append({"t": f / 25, "frame": f, "track_id": 20, "L": L, "a": 125.0, "b": 128.0, "n": 50})
         trk.append({"t": f / 25, "frame": f, "track_id": 20, "role": "player"})
@@ -102,9 +102,9 @@ def _team_run(**kw):
 
 def test_team_referee_role_and_ambiguous_color_do_not_cause_switches():
     st_old, _ = _team_run(referee_role_other=False, ambiguous_margin=0)
-    assert st_old.switches >= 2                 # hakem beyaz/koyu arasında + belirsiz renkli iz
+    assert st_old.switches >= 2                 # the referee flips between white/dark + the ambiguous-colour track
     st, res = _team_run()
     assert st.switches == 0
     tf = {(r["track_id"], r["frame"]): r["team"] for r in res["team_frames"]}
-    assert all(tf[(30, f)] == 2 for f in range(100))          # hakem rolü: diğer
-    assert len({tf[(20, f)] for f in range(100)}) == 1        # belirsiz renkte iz takımını korur
+    assert all(tf[(30, f)] == 2 for f in range(100))          # referee role: other
+    assert len({tf[(20, f)] for f in range(100)}) == 1        # the track keeps its team under an ambiguous colour

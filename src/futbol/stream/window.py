@@ -1,12 +1,12 @@
-"""Sayısal veri için örtüşen kayan pencere (docs/03).
+"""Overlapping sliding window for numeric data.
 
-Pencere k, [k*adım, k*adım + uzunluk) aralığını kapsar. Örtüşme (varsayılan
-5 sn) sınırdaki olayların kesilmemesi ve ID eşleştirme için bağlam sağlar.
+Window k covers the range [k*step, k*step + length). The overlap (default
+5 s) gives context so that events at the boundary are not cut and for ID matching.
 
-Çift sayımı önleme kuralı: her pencerenin bir "sahiplik aralığı" vardır,
-[k*adım, (k+1)*adım). Pencere bütün veriyi görür ama diske yalnızca kendi
-sahiplik aralığındaki satırları yazar. Son pencere kalan her şeyin sahibidir.
-Böylece her zaman damgası tam olarak bir pencere tarafından yazılır.
+Rule against double counting: each window has an "ownership range",
+[k*step, (k+1)*step). A window sees all the data but writes to disk only the rows in its own
+ownership range. The last window owns everything that remains.
+So every timestamp is written by exactly one window.
 """
 
 from __future__ import annotations
@@ -20,9 +20,9 @@ from typing import Any, Iterator
 @dataclass
 class Window:
     index: int
-    start: float          # kapsadığı aralık [start, end)
+    start: float          # range it covers [start, end)
     end: float
-    commit_start: float   # sahiplik aralığı [commit_start, commit_end)
+    commit_start: float   # ownership range [commit_start, commit_end)
     commit_end: float
     records: list[dict[str, Any]] = field(default_factory=list)
 
@@ -31,11 +31,11 @@ class Window:
 
 
 class SlidingWindower:
-    """Kayıtları (her biri 't' alanı taşıyan dict) alır, dolan pencereleri verir."""
+    """Takes records (dicts that each carry a 't' field) and yields the windows that fill up."""
 
     def __init__(self, length_s: float, step_s: float, t0: float = 0.0) -> None:
         if not 0 < step_s <= length_s:
-            raise ValueError("0 < step_s <= length_s olmalı")
+            raise ValueError("0 < step_s <= length_s is required")
         self.length = length_s
         self.step = step_s
         self.t0 = t0
@@ -54,7 +54,7 @@ class SlidingWindower:
         )
 
     def push(self, record: dict[str, Any]) -> Iterator[Window]:
-        """Kaydı ekler; bu kayıtla tamamlanan pencere(ler)i üretir."""
+        """Add the record; yields the window(s) completed by it."""
         t = record["t"]
         while t >= self.t0 + self._k * self.step + self.length:
             yield self._make(self._k, last=False)
@@ -65,7 +65,7 @@ class SlidingWindower:
         self._buf.append(record)
 
     def flush(self) -> Iterator[Window]:
-        """Akış bitince son pencereyi (kalan her şeyin sahibi) üretir."""
+        """At the end of the stream, yield the last window (owner of everything that remains)."""
         if self._buf:
             yield self._make(self._k, last=True)
             self._buf.clear()

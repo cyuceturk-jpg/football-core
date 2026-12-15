@@ -1,31 +1,31 @@
-"""Takım ayrımı: forma rengi kümeleme -> takım A (0) / takım B (1) / diğer (2: hakem, kaleci, antrenör).
+"""Team separation: shirt-colour clustering -> team A (0) / team B (1) / other (2: referee, keeper, coach).
 
-Uyarlama ve atıf: yapı (oyuncu kırpıntısı -> öznitelik -> kümeleme, önce `fit` sonra `predict`)
-Roboflow `sports` reposundaki `sports/common/team.py` (TeamClassifier, MIT Lisansı,
-Copyright (c) 2024 Roboflow) örnek alınarak yazıldı. Orijinal SigLIP görüntü modeli + UMAP +
-KMeans kullanır; burada model yerine ucuz bir renk özniteliği ve numpy k-means var (yeni
-bağımlılık yok, kare başına < 1 ms). Kod satırı kopyalanmadı.
+Adaptation and attribution: the structure (player crop -> feature -> clustering, `fit` first then
+`predict`) was written after `sports/common/team.py` (TeamClassifier, MIT Licence,
+Copyright (c) 2024 Roboflow) in the Roboflow `sports` repo. The original uses a SigLIP image model +
+UMAP + KMeans; here a cheap colour feature and a numpy k-means replace the model (no new
+dependency, < 1 ms per frame). No lines of code were copied.
 
-1) Öznitelik (kare aşaması, `TeamFeatureStage`): her izin kutusundan gövde kırpıntısı
-   (genişliğin orta %50'si, yüksekliğin %15-50'si), çim yeşili pikseller atılır, kalan
-   piksellerin Lab medyanı. `appearance` tablosuna yazılır.
-2) Kümeleme (pencere aşaması, `TeamStage`): ilk yeterli pencerede iz başına medyan renk
-   üzerinde ağırlıklı k-means (k=4). Merkezleri birbirine `merge_dist`'ten yakın kümeler
-   birleştirilir (bir takım iki kümeye bölünmüş olabilir); en ağır iki küme takım A ve B,
-   gerisi "diğer". Merkezler `ctx.state` ile sonraki pencerelere taşınır: A/B adları maç
-   boyunca değişmez.
-3) Atama: her karenin rengi en yakın takım merkezine, uzaklık `other_dist`'ten büyükse
-   "diğer"e oy verir.
-   - `team_frames` tablosu (asıl kullanılacak): kare başına takım, iz içinde ±`smooth_s`
-     kayan çoğunlukla (tek karelik örtüşme/karışma kararı değiştirmez).
-   - `teams` tablosu: iz başına, pencereler boyunca biriken oyların çoğunluğu (özet).
-   - `team_switches` tablosu: iz içinde takım değişimi (iki yanı da >= `min_switch_s`):
-     takipçinin iki oyuncuyu karıştırdığı (ID switch) şüphesi. Ölçüm: kaleci klibinde iz 0
-     ilk ~7,5 sn beyaz, sonra koyu formalı (docs/09).
+1) Feature (frame stage, `TeamFeatureStage`): a torso crop from each track box (the middle 50% of
+   the width, 15-50% of the height), grass-green pixels dropped, the Lab median of the remaining
+   pixels. Written to the `appearance` table.
+2) Clustering (window stage, `TeamStage`): in the first sufficient window, weighted k-means (k=4)
+   on the per-track median colour. Clusters whose centres are closer than `merge_dist` are merged
+   (a team may have been split into two clusters); the two heaviest clusters are team A and B,
+   the rest are "other". The centres are carried to later windows via `ctx.state`: the A/B names
+   stay the same for the whole match.
+3) Assignment: the colour in each frame votes for the nearest team centre, or for "other" if the
+   distance exceeds `other_dist`.
+   - `team_frames` table (the one to use): team per frame, with a rolling majority within
+     ±`smooth_s` inside the track (a one-frame overlap/confusion does not change the decision).
+   - `teams` table: per track, the majority of votes accumulated across windows (summary).
+   - `team_switches` table: a team change inside a track (both sides >= `min_switch_s`):
+     suspicion that the tracker mixed up two players (ID switch). Measured: in the keeper clip track 0
+     is white for the first ~7.5 s, then dark-shirted.
 
-Uzaklık: L (aydınlık) ekseni 0,3 ile çarpılır; gölge/güneş farkı renk farkından az sayılsın.
-Bilinen sınırlar: iki takımın forması benzer renkteyse (ör. ikisi de koyu) ayrım zayıflar;
-kaleci "diğer" sayılır (takımına bağlanmaz); antrenör de renginden "diğer" olur.
+Distance: the L (lightness) axis is multiplied by 0.3 so shadow/sun differences count less than colour differences.
+Known limits: separation weakens when the two shirts are similar in colour (e.g. both dark);
+the keeper counts as "other" (not tied to a team); a coach also becomes "other" by colour.
 """
 
 from __future__ import annotations
@@ -38,13 +38,13 @@ from futbol.frame_filter import grass_mask
 from futbol.io.source import Frame
 
 TEAM_A, TEAM_B, OTHER, UNKNOWN = 0, 1, 2, -1
-# Lab eksen ağırlıkları. L (aydınlık) x 0,3: kaleci klibinde lacivert forma gölgede L 80-135
-# arasında oynuyor; 0,5 ile "diğer"e kayıyordu (iz içi değişim 11 -> 6, docs/09).
+# Lab axis weights. L (lightness) x 0.3: in the keeper clip the navy shirt varies between L 80-135
+# in shadow; with 0.5 it slipped to "other" (changes inside a track 11 -> 6).
 _W = np.array([0.3, 1.0, 1.0])
 
 
 def torso_color(image: np.ndarray, box: tuple[float, float, float, float]) -> tuple[np.ndarray, int] | None:
-    """RGB karede (kutu kare pikselinde) gövde kırpıntısının Lab medyanı ve piksel sayısı."""
+    """Lab median and pixel count of the torso crop in an RGB frame (box in frame pixels)."""
     import cv2
 
     x1, y1, x2, y2 = box
@@ -65,13 +65,13 @@ def torso_color(image: np.ndarray, box: tuple[float, float, float, float]) -> tu
 
 
 def _dist(x: np.ndarray, c: np.ndarray) -> np.ndarray:
-    """(N,3) ile (K,3) arası ağırlıklı Öklid uzaklığı -> (N,K)."""
+    """Weighted Euclidean distance between (N,3) and (K,3) -> (N,K)."""
     return np.sqrt((((x[:, None, :] - c[None, :, :]) * _W) ** 2).sum(-1))
 
 
 def weighted_kmeans(x: np.ndarray, w: np.ndarray, k: int, iters: int = 50, restarts: int = 8,
                     seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
-    """Ağırlıklı k-means (k-means++ başlangıç, birkaç yeniden başlatma). (merkezler, etiketler)."""
+    """Weighted k-means (k-means++ start, several restarts). Returns (centres, labels)."""
     rng = np.random.default_rng(seed)
     k = min(k, len(x))
     best = (np.inf, None, None)
@@ -97,9 +97,9 @@ def weighted_kmeans(x: np.ndarray, w: np.ndarray, k: int, iters: int = 50, resta
 
 def fit_teams(x: np.ndarray, w: np.ndarray, k: int = 4, merge_dist: float = 20.0
               ) -> tuple[np.ndarray, list[dict[str, Any]]]:
-    """İz renklerinden takım A/B merkezlerini bulur. (2x3 merkez, kümelerin özeti)."""
+    """Find the team A/B centres from track colours. Returns (2x3 centres, cluster summary)."""
     c, lab = weighted_kmeans(x, w, k)
-    # Yakın kümeleri birleştir (bir takım ışık/gölge yüzünden ikiye bölünmüş olabilir).
+    # Merge close clusters (a team may have been split in two by light/shadow).
     groups = [[j] for j in range(len(c))]
     merged = True
     while merged:
@@ -123,9 +123,9 @@ def fit_teams(x: np.ndarray, w: np.ndarray, k: int = 4, merge_dist: float = 20.0
                          "tracks": int(m.sum())})
     clusters.sort(key=lambda d: -d["weight"])
     if len(clusters) < 2:
-        raise ValueError("iki takım ayrılamadı (tek renk kümesi)")
+        raise ValueError("could not separate two teams (single colour cluster)")
     centers = np.array([clusters[0]["center"], clusters[1]["center"]])
-    # A/B sırası kararlı olsun: daha açık renkli forma A.
+    # Keep the A/B order stable: the lighter shirt is A.
     if centers[1, 0] > centers[0, 0]:
         centers = centers[::-1].copy()
     return centers, clusters
@@ -133,11 +133,11 @@ def fit_teams(x: np.ndarray, w: np.ndarray, k: int = 4, merge_dist: float = 20.0
 
 def assign(x: np.ndarray, centers: np.ndarray, other_dist: float,
            others: np.ndarray | None = None) -> np.ndarray:
-    """Her renk için 0 (A), 1 (B) ya da 2 (diğer).
+    """For each colour: 0 (A), 1 (B) or 2 (other).
 
-    others: takım dışı küme merkezleri (hakem, kaleci, antrenör). Renk bunlardan birine en
-    yakın takım merkezinden daha yakınsa "diğer" olur (kenarda kesilen yan hakemin soluk sarısı
-    lacivert takıma eşik altında yaklaşabiliyordu; docs/09 gece 2).
+    others: non-team cluster centres (referee, keeper, coach). A colour is "other" if it is closer to
+    one of these than to the nearest team centre (the pale yellow of an assistant referee cut off at
+    the edge could come within the threshold of the navy team).
     """
     d = _dist(x, centers)
     lab = d.argmin(1)
@@ -149,7 +149,7 @@ def assign(x: np.ndarray, centers: np.ndarray, other_dist: float,
 
 
 class TeamFeatureStage:
-    """Takipten sonra: her iz için gövde rengi (`appearance` tablosu)."""
+    """After tracking: the torso colour of each track (`appearance` table)."""
     name = "team_feature"
 
     def __init__(self, scale: tuple[float, float]) -> None:
@@ -173,7 +173,7 @@ class TeamFeatureStage:
 
 
 class TeamStage:
-    """Pencere aşaması: takım merkezlerini öğrenir (ilk pencere), iz başına oy biriktirir."""
+    """Window stage: learns the team centres (first window) and accumulates votes per track."""
     name = "team"
 
     def __init__(self, k: int = 4, merge_dist: float = 20.0, other_dist: float = 22.0,
@@ -181,12 +181,12 @@ class TeamStage:
                  smooth_s: float = 1.0, min_switch_s: float = 1.0, use_other_clusters: bool = True,
                  referee_role_other: bool = True, ambiguous_margin: float = 16.0) -> None:
         self.referee_role_other = referee_role_other
-        self.ambiguous_margin = ambiguous_margin   # 0: kural kapalı
+        self.ambiguous_margin = ambiguous_margin   # 0: rule off
         self.smooth_s = smooth_s
         self.use_other_clusters = use_other_clusters
         self.min_switch_s = min_switch_s
-        self.switches = 0          # A <-> B: kimlik değişimi (ID switch) şüphesi
-        self.switches_other = 0    # takım <-> diğer: renk belirsizliği ya da hakem/oyuncu karışması
+        self.switches = 0          # A <-> B: suspected identity switch (ID switch)
+        self.switches_other = 0    # team <-> other: colour ambiguity or referee/player mix-up
         self.k = k
         self.merge_dist = merge_dist
         self.other_dist = other_dist
@@ -214,7 +214,7 @@ class TeamStage:
             med = np.array([np.median(x[inv == i], 0) for i in range(len(ids))])
             ok = cnt >= self.min_frames
             if ok.sum() < self.min_tracks:
-                return {}             # henüz yeterli iz yok; sonraki pencerede dene
+                return {}             # not enough tracks yet; try in the next window
             try:
                 centers, self.clusters = fit_teams(med[ok], cnt[ok].astype(float), self.k,
                                                    self.merge_dist)
@@ -224,12 +224,12 @@ class TeamStage:
             ctx.state["team_other_centers"] = (
                 np.array([c["center"] for c in self.clusters[2:]]) if self.use_other_clusters else None)
 
-        # Oylar: yalnız bu pencerenin sahiplik aralığındaki kareler (örtüşme iki kez sayılmasın).
+        # Votes: only frames in this window's ownership range (so the overlap is not counted twice).
         votes: dict[int, list[float]] = ctx.state.setdefault("team_votes", {})
         lab = assign(x, centers, self.other_dist, ctx.state.get("team_other_centers"))
         if self.referee_role_other:
-            # Rol sınıflı modelde izin çoğunluk rolü "referee" ise renk ne derse desin "diğer":
-            # uzak yan hakem (30-40 px) rengi A/B arasında gidip geliyordu (docs/13).
+            # With a role-class model, if a track's majority role is "referee" it is "other" whatever
+            # the colour says: the colour of a distant assistant referee (30-40 px) flipped between A/B.
             votes_role: dict[int, list[int]] = {}
             for r in tw.tables.get("tracks", []):
                 v = votes_role.setdefault(int(r["track_id"]), [0, 0])
@@ -238,9 +238,9 @@ class TeamStage:
             ref = {i for i, (n, m) in votes_role.items() if m and n / m >= 0.5}
             if ref:
                 lab = np.where(np.isin(tid, list(ref)), OTHER, lab)
-        # Belirsiz renk: A ve B merkezine neredeyse eşit uzaklık (gölge/ışık kayması). Bu karelerde iz
-        # kendi çoğunluk takımını korur; aksi halde iz içi A<->B değişimi (kimlik karışması) olarak
-        # sayılıyordu (docs/13). Net bir renk değişimi (gerçek takas) etkilenmez.
+        # Ambiguous colour: almost equally far from the A and B centres (shadow/light shift). On these frames the
+        # track keeps its own majority team; otherwise it was counted as an A<->B change inside the track
+        # (identity mix-up). A clear colour change (a real swap) is not affected.
         ambiguous = np.zeros(len(lab), bool)
         if self.ambiguous_margin > 0:
             dd = _dist(x, centers)
@@ -258,14 +258,14 @@ class TeamStage:
                 continue
             team = int(np.argmax(v[:3]))
             n = sum(v[:3])
-            # t = izin şimdiye kadar görüldüğü son an: satırı o anın sahibi pencere yazar.
+            # t = the last moment the track has been seen so far: the window that owns that moment writes the row.
             out.append({"t": v[3], "track_id": int(i), "team": team, "votes": int(n),
                         "share": round(v[team] / n, 3) if n else 0.0})
         for r in out:
             if tw.window.owns(r["t"]):
                 self.counts[r["team"]] += 1
 
-        # Kare başına takım: iz içinde ±smooth_s kayan çoğunluk; takım değişimleri.
+        # Team per frame: a rolling majority within ±smooth_s inside the track; team changes.
         frames = np.array([r["frame"] for r in rows])
         per_frame, switches = [], []
         for i in np.unique(tid):
@@ -284,7 +284,7 @@ class TeamStage:
                 if tw.window.owns(t[j]):
                     per_frame.append({"t": float(t[j]), "frame": int(frames[j]), "track_id": int(i),
                                       "team": int(team)})
-            # Bölümler: aynı takımın ardışık kareleri; kısa bölümler (< min_switch_s) atlanır.
+            # Segments: consecutive frames of the same team; short segments (< min_switch_s) are skipped.
             segs = []
             start = 0
             for j in range(1, len(sm) + 1):
@@ -299,7 +299,7 @@ class TeamStage:
         ab = sum({s["from_team"], s["to_team"]} == {TEAM_A, TEAM_B} for s in switches)
         self.switches += ab
         self.switches_other += len(switches) - ab
-        # Uzun süredir görülmeyen izlerin oylarını unut (bellek sınırlı kalsın).
+        # Forget the votes of tracks not seen for a long time (to keep memory bounded).
         horizon = tw.window.end - self.forget_s
         for i in [i for i, v in votes.items() if v[3] < horizon]:
             del votes[i]

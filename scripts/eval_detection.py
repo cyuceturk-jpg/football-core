@@ -1,16 +1,16 @@
-"""Tespit doğruluğu: elle düzeltilmiş karelerde precision, recall, AP50 (docs/13).
+"""Detection accuracy: precision, recall, AP50 on hand-corrected frames.
 
-Girdi, hattın gördüğüyle birebir aynıdır: kare videodan okunur, çalışma genişliğine küçültülür,
-RF-DETR'e verilir ve saha dışı kişiler pitch.py ile elenir. Video yoksa --images'taki JPEG
-kullanılır. AP için tahminler çok düşük eşikle toplanır; precision/recall hattın eşiklerinde
-(kişi 0,3, top 0,25) hesaplanır.
+The input is exactly what the pipeline sees: the frame is read from the video, downscaled to the working
+width, given to RF-DETR, and off-pitch people are removed with pitch.py. If there is no video, the JPEG in
+--images is used. For AP the predictions are collected with a very low threshold; precision/recall are
+computed at the pipeline's thresholds (person 0.3, ball 0.25).
 
-Kullanım:
+Usage:
   python scripts/eval_detection.py data/labels/gt-20261211/annotations/instances_default.json \\
       --tags configs/ground_truth/ball_tags_40.csv \\
       --prelabels data/labels/prelabels-20261211/annotations/instances_default.json \\
       --run runs/clip_a-... runs/clip_b-... \\
-      --out runs/eval/baslangic.json
+      --out runs/eval/baseline.json
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ NAME = re.compile(r"^(?P<clip>.+)_f(?P<frame>\d+)\.jpg$")
 
 
 def load_coco(path: Path) -> dict[str, dict[str, np.ndarray]]:
-    """görüntü adı -> sınıf adı -> (N, 4) xyxy."""
+    """image name -> class name -> (N, 4) xyxy."""
     d = json.loads(path.read_text())
     names = {c["id"]: c["name"] for c in d["categories"]}
     files = {i["id"]: i["file_name"] for i in d["images"]}
@@ -49,7 +49,7 @@ def load_coco(path: Path) -> dict[str, dict[str, np.ndarray]]:
 
 
 def load_frames(files: list[str], clips: Path, image_dir: dict[str, Path], work_width: int | None):
-    """görüntü adı -> (çalışma karesi RGB, çalışma->orijinal ölçek)."""
+    """image name -> (working frame RGB, working->original scale)."""
     out: dict[str, tuple[np.ndarray, float]] = {}
     by_clip: dict[str, dict[int, str]] = {}
     for f in files:
@@ -76,12 +76,12 @@ def load_frames(files: list[str], clips: Path, image_dir: dict[str, Path], work_
                 s = w / work_width
                 img = cv2.resize(img, (work_width, int(round(h / s))), interpolation=cv2.INTER_AREA)
             out[f] = (img, s)
-        print(f"uyarı: {len(rest)} kare videodan değil JPEG'den okundu", file=sys.stderr)
+        print(f"warning: {len(rest)} frames were read from JPEG, not from the video", file=sys.stderr)
     return out
 
 
 def predict(detector, frames, cfg: Config):
-    """görüntü -> {cls: (kutular orijinal px, güven, saha içi)}."""
+    """image -> {cls: (boxes in original px, confidence, on pitch)}."""
     out = {}
     for name, (img, s) in frames.items():
         d = detector.detect(img)
@@ -116,7 +116,7 @@ def evaluate(preds, gt, tags, cfg: Config, use_pitch: bool) -> dict:
         n = sum(int((role[f] == r).sum()) for f in gt)
         res["role_recall"][r] = {"found": k, "n_gt": n, "recall": k / n if n else float("nan")}
 
-    # Kutu yüksekliğine göre (uzak oyuncu küçüktür), orijinal 1080p pikseli.
+    # By box height (a distant player is small), in original 1080p pixels.
     res["person_by_height"] = {}
     for label, lo, hi in (("<50 px", 0, 50), ("50-80 px", 50, 80), (">=80 px", 80, 1e9)):
         k = n = 0
@@ -136,7 +136,7 @@ def evaluate(preds, gt, tags, cfg: Config, use_pitch: bool) -> dict:
                        {f: g[r] for f, g in gt.items()}, 0.5)
             res["role_metrics"][r] = precision_recall(mr, thr_p) | {"ap50": average_precision(mr)}
     else:
-        # Sahte dört sınıf: model rol ayırmaz; tüm kişiler "player" denmiş gibi.
+        # Fake four classes: the model does not separate roles; as if all persons were called "player".
         m4 = match(pp, {f: g["player"] for f, g in gt.items()}, 0.5)
         res["player_if_all_person_is_player"] = precision_recall(m4, thr_p) | {"ap50": average_precision(m4)}
 
@@ -168,7 +168,7 @@ def evaluate(preds, gt, tags, cfg: Config, use_pitch: bool) -> dict:
 
 
 def run_ball(runs: list[Path], gt, tol_px: float = 20.0) -> dict:
-    """Hattın seçtiği top (boşluk doldurma dahil), merkez uzaklığıyla."""
+    """The ball selected by the pipeline (including gap filling), by centre distance."""
     tables = {}
     for run in runs:
         clip = json.loads((run / "report.json").read_text())
@@ -186,7 +186,7 @@ def run_ball(runs: list[Path], gt, tol_px: float = 20.0) -> dict:
             continue
         row = tables[m["clip"]].get(int(m["frame"]))
         if row is not None and (row[3] or not np.isfinite(row[0])):
-            row = None                      # "şüpheli" aday hatta kullanılmaz
+            row = None                      # a "suspicious" candidate does not count in the pipeline
         if not len(g["ball"]):
             out["frames_without_ball"] += 1
             out["output_on_frames_without_ball"] += row is not None
@@ -207,7 +207,7 @@ def run_ball(runs: list[Path], gt, tol_px: float = 20.0) -> dict:
 
 
 def label_origin(gt, prelabels: Path) -> dict:
-    """Doğru etiketlerin ne kadarı ön-etiketle birebir aynı (çapa etkisinin ölçüsü)."""
+    """How much of the ground truth is identical to the pre-labels (a measure of the anchoring effect)."""
     pre = load_coco(prelabels)
     out = {}
     for group, classes, pre_classes in (("person", ROLES, ["player", "referee", "goalkeeper"]),
@@ -224,7 +224,7 @@ def label_origin(gt, prelabels: Path) -> dict:
 
 
 def mistakes(preds, gt, cfg: Config) -> list[dict]:
-    """Varsayılan hattın hataları (kontrol için): eşleşmeyen tahminler ve kaçan etiketler."""
+    """Mistakes of the default pipeline (for checking): unmatched predictions and missed labels."""
     out = []
     for f, g in gt.items():
         for cls, truth, thr, iou in ((PERSON, np.concatenate([g[r] for r in ROLES]),
@@ -251,15 +251,15 @@ def mistakes(preds, gt, cfg: Config) -> list[dict]:
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("gt", type=Path, nargs="+",
-                   help="COCO etiket dosyaları; birden çoksa görüntüler her dosyanın kendi klasöründen okunur")
+                   help="COCO label files; with more than one, images are read from each file's own folder")
     p.add_argument("--images", type=Path, default=Path("data/labels/prelabels-20261211/images"))
     p.add_argument("--clips", type=Path, default=Path("data/clips"))
-    p.add_argument("--tags", type=Path, help="top etiketleri: image,blurred,airborne")
+    p.add_argument("--tags", type=Path, help="ball tags: image,blurred,airborne")
     p.add_argument("--prelabels", type=Path)
-    p.add_argument("--run", nargs="*", type=Path, default=[], help="hattın seçtiği topu da ölç")
-    p.add_argument("--run-tiles", nargs="*", type=Path, default=[], help="aynısı, döşemeli koşular")
-    p.add_argument("--weights", type=Path, help="fine-tune ağırlığı (.pth); boşsa COCO")
-    p.add_argument("--tiles", type=float, default=0.5, help="döşemeli varyantın bant yüksekliği (0: atla)")
+    p.add_argument("--run", nargs="*", type=Path, default=[], help="also measure the ball selected by the pipeline")
+    p.add_argument("--run-tiles", nargs="*", type=Path, default=[], help="the same, for runs with tiling")
+    p.add_argument("--weights", type=Path, help="fine-tuned weights (.pth); COCO if empty")
+    p.add_argument("--tiles", type=float, default=0.5, help="band height of the tiled variant (0: skip)")
     p.add_argument("--config", type=Path, default=Path("configs/default.yaml"))
     p.add_argument("--out", type=Path, default=Path("runs/eval/detection.json"))
     a = p.parse_args(argv)

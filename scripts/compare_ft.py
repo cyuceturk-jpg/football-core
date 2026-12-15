@@ -1,12 +1,12 @@
-"""Yeni fine-tune ağırlığını bir baseline ile yan yana ölçer (docs/13 ile aynı değerlendirme).
+"""Measure new fine-tuned weights side by side with a baseline (the same evaluation each time).
 
-Adımlar: (1) 40 karelik GT'de eval_detection (varsayılan + döşemeli), (2) iki klipte futbol-bench
-(--preview yok), (3) hattın seçtiği topu GT'ye göre ölç, (4) baseline sonuçlarıyla markdown tablo yaz.
-Çözünürlük ağırlığın yanındaki train_info.json / training_config.json'dan okunur.
+Steps: (1) eval_detection on the ground truth (default + tiled), (2) futbol-bench on the clips
+(no --preview), (3) measure the ball selected by the pipeline against the ground truth, (4) write a markdown table with the baseline results.
+The resolution is read from train_info.json / training_config.json next to the weights.
 
-Kullanım:
+Usage:
   .venv/bin/python scripts/compare_ft.py models/ft/<run>/checkpoint_best_total.pth --name new --gt <instances_default.json> --tags <ball_tags.csv> --clips <clip_a> <clip_b>
-  (--skip-bench: bench koşularını atla, en yeni koşuları kullan)
+  (--skip-bench: skip the bench runs and use the newest runs)
 """
 from __future__ import annotations
 
@@ -33,25 +33,25 @@ def sh(cmd: list[str]) -> None:
 def newest_run(clip: str, since: float) -> Path:
     runs = [p for p in (ROOT / "runs").glob(f"{clip}-*") if p.stat().st_mtime >= since]
     if not runs:
-        raise SystemExit(f"{clip} için yeni koşu bulunamadı")
+        raise SystemExit(f"no new run found for {clip}")
     return max(runs, key=lambda p: p.stat().st_mtime)
 
 
 def metrics(ev: dict) -> dict:
     out = {}
-    for var, tag in (("default", ""), ("tiles", " + döşeme")):
+    for var, tag in (("default", ""), ("tiles", " + tiles")):
         v = ev["variants"][var]
         b = v["ball_iou50"]
         sub = b["subsets"]["<10 px"]
-        out[f"kişi AP50{tag}"] = v["person"]["ap50"]
-        out[f"kişi recall{tag}"] = v["person"]["recall"]
-        out[f"oyuncu / kaleci / hakem AP50{tag}"] = "/".join(f"{v['role_metrics'][r]['ap50']:.3f}" for r in
+        out[f"person AP50{tag}"] = v["person"]["ap50"]
+        out[f"person recall{tag}"] = v["person"]["recall"]
+        out[f"player / goalkeeper / referee AP50{tag}"] = "/".join(f"{v['role_metrics'][r]['ap50']:.3f}" for r in
                                                            ("player", "goalkeeper", "referee"))
-        out[f"top AP50 (IoU 0,5){tag}"] = b["ap50"]
-        out[f"top recall{tag}"] = b["recall"]
-        out[f"top precision{tag}"] = b["precision"]
-        out[f"küçük top <10 px{tag}"] = f"{sub['found']}/{sub['n_gt']}"
-        out[f"mAP50 dört sınıf{tag}"] = v["map50_four_class"]
+        out[f"ball AP50 (IoU 0.5){tag}"] = b["ap50"]
+        out[f"ball recall{tag}"] = b["recall"]
+        out[f"ball precision{tag}"] = b["precision"]
+        out[f"small ball <10 px{tag}"] = f"{sub['found']}/{sub['n_gt']}"
+        out[f"mAP50 four classes{tag}"] = v["map50_four_class"]
     return out
 
 
@@ -73,7 +73,7 @@ def main() -> None:
     a = p.parse_args()
     w = a.weights if a.weights.is_absolute() else ROOT / a.weights
     if not w.exists():
-        raise SystemExit(f"ağırlık yok: {w}")
+        raise SystemExit(f"weights not found: {w}")
     py = sys.executable
     ev_path = ROOT / f"runs/eval/{a.name}_40.json"
 

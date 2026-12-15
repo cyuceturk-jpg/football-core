@@ -1,4 +1,4 @@
-"""Sabit top adayı (penaltı noktası) kuralı ve kamera hareketi telafisi."""
+"""Static ball candidate (penalty spot) rule and camera-motion compensation."""
 
 import math
 
@@ -14,7 +14,7 @@ FR = list(range(60))
 
 
 def _window(balls, pan_px=0.0, players=None):
-    """balls: {kare: [(x, y), ...]}. Kamera her karede görüntüyü pan_px sola kaydırır."""
+    """balls: {frame: [(x, y), ...]}. The camera shifts the image pan_px to the left every frame."""
     t = lambda f: f / FPS  # noqa: E731
     tables = {
         "frames": [{"t": t(f), "frame": f} for f in FR],
@@ -39,24 +39,24 @@ def _run(tw):
 
 
 def test_spot_that_only_moves_with_camera_is_suspicious():
-    # Kamera sola dönüyor: sabit nokta görüntüde her karede 3 px sola kayar.
+    # The camera pans left: a fixed point moves 3 px left in the image every frame.
     rows, s = _run(_window({f: [(500 - 3 * f, 400)] for f in FR}, pan_px=3.0))
     assert all(r["suspicious"] and r["owner"] == -1 for r in rows.values())
     assert s["suspicious_frames"] == 60 and s["detected_frames"] == 0
-    # Kamera sabitken aynı görüntü kayması gerçek harekettir.
+    # With a fixed camera the same image shift is real movement.
     rows, _ = _run(_window({f: [(500 - 3 * f, 400)] for f in FR}, pan_px=0.0))
     assert not any(r["suspicious"] for r in rows.values())
 
 
 def test_moving_candidate_preferred_over_static_spot():
-    balls = {f: [(300, 400), (600 + 5 * f, 500)] for f in FR}  # nokta daha güvenli (0,6)
+    balls = {f: [(300, 400), (600 + 5 * f, 500)] for f in FR}  # the spot has the higher confidence (0.6)
     rows, s = _run(_window(balls))
     assert all(r["x"] > 590 and not r["suspicious"] for r in rows.values())
     assert s["preferred_moving_frames"] == 60
 
 
 def test_ball_that_arrived_moving_then_stopped_is_never_suspicious():
-    # Top 20 kare yuvarlanıp duruyor (serbest vuruş için); sonra 40 kare yerinde.
+    # The ball rolls for 20 frames and stops (for a free kick); then stays put for 40 frames.
     balls = {f: [(300 + 10 * min(f, 20), 400)] for f in FR}
     rows, _ = _run(_window(balls))
     assert not any(r["suspicious"] for r in rows.values())
@@ -64,11 +64,11 @@ def test_ball_that_arrived_moving_then_stopped_is_never_suspicious():
 
 def test_real_ball_passing_over_spot_does_not_unflag_spot():
     balls = {f: [(300, 400)] for f in FR}
-    for f in range(20, 40):                                     # gerçek top noktanın üstünden geçer
+    for f in range(20, 40):                                     # a real ball passes over the spot
         balls[f].append((100 + 20 * (f - 20), 400))
     rows, _ = _run(_window(balls))
     assert rows[5]["suspicious"] and rows[50]["suspicious"]
-    assert not rows[25]["suspicious"]                           # o sırada hareketli top seçilir
+    assert not rows[25]["suspicious"]                           # the moving ball is chosen at that time
 
 
 def test_camera_stage_recovers_pan():
@@ -85,14 +85,14 @@ def test_camera_stage_recovers_pan():
     ctx = Context(ring=None)
     st.process(F(np.ascontiguousarray(base[:, 0:640]), 0), ctx)
     row = st.process(F(np.ascontiguousarray(base[:, 6:646]), 1), ctx)["camera"][0]
-    assert row["tx"] == np.float64(row["tx"]) and abs(row["tx"] + 6) < 0.5   # içerik 6 px sola kaydı
+    assert row["tx"] == np.float64(row["tx"]) and abs(row["tx"] + 6) < 0.5   # the content shifted 6 px to the left
     assert abs(row["a"] - 1) < 0.01 and not row["reset"]
     m = compose((1, 0, 2, 0, 1, 0), (1, 0, 3, 0, 1, 0))
     assert m[2] == 5
 
 
 def test_rarely_seen_candidate_is_not_suspicious():
-    # Bir iki kare görülen aday (havadaki top olabilir) hakkında karar verilemez.
+    # No decision can be made about a candidate seen for a frame or two (could be a ball in the air).
     rows, s = _run(_window({10: [(500, 400)], 11: [(500, 400)]}))
     assert not rows[10]["suspicious"] and s["suspicious_frames"] == 0
     rows, s = _run(_window({f: [(500, 400)] for f in (10, 11, 12)}))

@@ -1,18 +1,18 @@
-"""Faz 0 ölçüm aracı.
+"""Benchmark tool.
 
-Bir klibi akış hattından geçirir ve şunları ölçer:
-  - çözme hızı (kare/sn) ve gerçek zamana oranı
-  - aşama başına süre
-  - tepe bellek (RSS) ve halka tampon boyutu
-  - yazılan satır sayıları
+Runs a clip through the streaming pipeline and measures:
+  - decoding speed (frames/s) and the ratio to real time
+  - time per stage
+  - peak memory (RSS) and ring buffer size
+  - number of rows written
 
-Sonuç `runs/<klip>-<zaman>/report.json` dosyasına yazılır; Faz 0 raporu bu
-dosyalardan derlenecek. Şu an model yok: ölçülen şey hattın taban maliyeti.
+The result is written to `runs/<clip>-<time>/report.json`; reports are built from these
+files. With `--no-models` there is no model: what is measured is the base cost of the pipeline.
 
-Kullanım:
-    futbol-bench data/clips/ornek.mp4
-    futbol-bench data/clips/ornek.mp4 --work-width 1920 --no-hwaccel --max-seconds 60
-    futbol-bench --synthetic 60      # klip yoksa 60 sn sentetik video üretip ölçer
+Usage:
+    futbol-bench data/clips/sample.mp4
+    futbol-bench data/clips/sample.mp4 --work-width 1920 --no-hwaccel --max-seconds 60
+    futbol-bench --synthetic 60      # with no clip, generate and measure a 60 s synthetic video
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from futbol.pipeline import Pipeline
 
 
 def build_stages(cfg: Config, info, run_dir: Path, preview: bool = False) -> list:
-    """Yapılandırmaya göre kare aşamalarını kurar. Model yoksa sadece kare indeksi."""
+    """Build the frame stages from the configuration. Without a model, only the frame index."""
     from futbol.pipeline import FrameIndexStage
 
     stages: list = [FrameIndexStage()]
@@ -81,8 +81,8 @@ def build_stages(cfg: Config, info, run_dir: Path, preview: bool = False) -> lis
                 from futbol.team import TeamFeatureStage
 
                 stages.append(TeamFeatureStage(scale))
-    # Önizleme artık kare aşaması değil: koşu bitince render.py tablolardan çizer (top aşaması ve
-    # takım ataması pencere aşaması olduğu için kare kare çizimde görünmezlerdi).
+    # The preview is no longer a frame stage: when the run ends render.py draws it from the tables (the ball stage and
+    # team assignment are window stages, so they would not be visible in frame-by-frame drawing).
     return stages
 
 
@@ -162,44 +162,44 @@ def run_bench(video: Path, cfg: Config, max_seconds: float | None = None,
 
         t0 = time.perf_counter()
         render_run(run_dir, video)
-        report["preview_s"] = round(time.perf_counter() - t0, 2)  # hız ölçümüne dahil değil
+        report["preview_s"] = round(time.perf_counter() - t0, 2)  # not included in the speed measurement
         (run_dir / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
     return report
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(description="Faz 0 akış hattı ölçümü")
+    p = argparse.ArgumentParser(description="Streaming pipeline benchmark")
     p.add_argument("video", nargs="?", type=Path)
     p.add_argument("--config", type=Path, default=Path("configs/default.yaml"))
     p.add_argument("--work-width", type=int)
     p.add_argument("--no-hwaccel", action="store_true")
-    p.add_argument("--start", type=float, help="başlangıç saniyesi")
+    p.add_argument("--start", type=float, help="start second")
     p.add_argument("--max-seconds", type=float)
-    p.add_argument("--no-models", action="store_true", help="sadece video çözme ölç")
-    p.add_argument("--weights", type=Path, help="fine-tune RF-DETR ağırlığı (.pth); boyut --detector-size ile aynı olmalı")
+    p.add_argument("--no-models", action="store_true", help="measure video decoding only")
+    p.add_argument("--weights", type=Path, help="fine-tuned RF-DETR weights (.pth); the size must match --detector-size")
     p.add_argument("--detector-size", choices=["nano", "small", "medium", "large"])
     p.add_argument("--tracker", choices=["botsort", "bytetrack"])
-    p.add_argument("--every-n", type=int, help="her n karede bir tespit")
-    p.add_argument("--no-frame-filter", action="store_true", help="kare filtresini kapat")
-    p.add_argument("--person-threshold", type=float, help="kişi tespit eşiği (varsayılan 0,3)")
+    p.add_argument("--every-n", type=int, help="detect once every n frames")
+    p.add_argument("--no-frame-filter", action="store_true", help="turn off the frame filter")
+    p.add_argument("--person-threshold", type=float, help="person detection threshold (default 0.3)")
     p.add_argument("--tiles", type=float, metavar="ALT",
-                   help="karenin üstten ALT oranına kadarki bandını 3 parçaya bölüp ayrıca tespit et")
-    p.add_argument("--tile-cols", type=int, help="döşeme parça sayısı (varsayılan 3)")
-    p.add_argument("--tile-every", type=int, help="parçaları her n karede bir çalıştır (hız)")
+                   help="split the band from the top of the frame down to the fraction ALT into 3 tiles and detect on them separately")
+    p.add_argument("--tile-cols", type=int, help="number of tiles (default 3)")
+    p.add_argument("--tile-every", type=int, help="run the tiles every n frames (speed)")
     p.add_argument("--tile-auto", action="store_true",
-                   help="bant çimin üst kenarından başlasın (--tiles bant yüksekliği olur)")
+                   help="start the band at the upper edge of the grass (--tiles becomes the band height)")
     p.add_argument("--tracker-high-conf", type=float,
-                   help="takipçinin yüksek güven ve yeni iz eşiği (varsayılan 0,5)")
-    p.add_argument("--no-pitch", action="store_true", help="saha dışı elemeyi kapat (önce/sonra ölçümü)")
-    p.add_argument("--no-team", action="store_true", help="takım ayrımını kapat")
+                   help="the tracker's high-confidence and new-track threshold (default 0.5)")
+    p.add_argument("--no-pitch", action="store_true", help="turn off off-pitch filtering (before/after measurement)")
+    p.add_argument("--no-team", action="store_true", help="turn off team separation")
     p.add_argument("--ball-hysteresis", action="store_true",
-                   help="zayıf top adayını güvenilir topa yakınsa kabul et (docs/13)")
-    p.add_argument("--no-ball-fill", action="store_true", help="top seçimi/doldurma aşamasını kapat")
+                   help="accept a weak ball candidate if it is near a trusted ball")
+    p.add_argument("--no-ball-fill", action="store_true", help="turn off the ball selection/filling stage")
     p.add_argument("--no-static-flag", action="store_true",
-                   help="sabit top adayı (penaltı noktası) kuralını kapat (önce/sonra ölçümü için)")
-    p.add_argument("--preview", action="store_true", help="kutulu önizleme videosu yaz")
+                   help="turn off the static ball candidate (penalty spot) rule (for before/after measurement)")
+    p.add_argument("--preview", action="store_true", help="write a preview video with boxes")
     p.add_argument("--synthetic", type=float, metavar="SN",
-                   help="klip yerine bu uzunlukta sentetik 1080p/50fps video üret")
+                   help="generate a synthetic 1080p/50fps video of this length instead of a clip")
     a = p.parse_args(argv)
 
     cfg = Config.load(a.config if a.config.exists() else None)
@@ -245,48 +245,48 @@ def main(argv: list[str] | None = None) -> None:
     video = a.video
     if a.synthetic:
         from futbol.synthetic import make_video
-        video = make_video(Path("data/synthetic") / f"sentetik_{int(a.synthetic)}s.mp4",
+        video = make_video(Path("data/synthetic") / f"synthetic_{int(a.synthetic)}s.mp4",
                            seconds=a.synthetic, fps=50, width=1920, height=1080)
     if video is None:
-        p.error("video yolu ya da --synthetic gerekli")
+        p.error("a video path or --synthetic is required")
 
     r = run_bench(video, cfg, max_seconds=a.max_seconds, start_s=a.start, preview=a.preview)
     s = r["source"]
-    print(f"\nKlip: {r['video']}")
+    print(f"\nClip: {r['video']}")
     print(f"  {s['width']}x{s['height']} @ {s['fps']:.2f} fps, codec={s['codec']}, "
-          f"donanım çözme={s['hwaccel'] or 'yok'}, çalışma çözünürlüğü={s['work_width']}x{s['work_height']}")
-    print(f"  model yükleme/derleme: {r['model_load_s']} sn")
-    print(f"  {r['frames']} kare, {r['video_s']} sn video, {r['wall_s']} sn işlem")
-    print(f"  hız: {r['fps']} kare/sn  (gerçek zamanın {r['realtime_factor']}x'i)")
-    print(f"  aşamalar (sn): {r['stage_s']}")
-    print(f"  tepe bellek: {r['peak_rss_mb']} MB, halka tampon: {r['ring_capacity_frames']} kare / "
+          f"hardware decoding={s['hwaccel'] or 'none'}, working resolution={s['work_width']}x{s['work_height']}")
+    print(f"  model load/compile: {r['model_load_s']} s")
+    print(f"  {r['frames']} frames, {r['video_s']} s of video, {r['wall_s']} s processing")
+    print(f"  speed: {r['fps']} frames/s  ({r['realtime_factor']}x real time)")
+    print(f"  stages (s): {r['stage_s']}")
+    print(f"  peak memory: {r['peak_rss_mb']} MB, ring buffer: {r['ring_capacity_frames']} frames / "
           f"{r['ring_peak_mb']} MB")
-    print(f"  pencere: {r['windows']}, yazılan satır: {r['rows_written']}")
+    print(f"  windows: {r['windows']}, rows written: {r['rows_written']}")
     ff = r.get("frame_filter")
     if ff:
-        print(f"  kare filtresi: {ff['dropped_frames']} kare / {ff['dropped_s']} sn atıldı "
-              f"(%{100 * ff['dropped_ratio']:.1f}), kalan kontroller: {ff['fail_counts']}, "
-              f"takip sıfırlama: {r.get('tracker_resets', 0)}")
+        print(f"  frame filter: {ff['dropped_frames']} frames / {ff['dropped_s']} s dropped "
+              f"({100 * ff['dropped_ratio']:.1f}%), failed checks: {ff['fail_counts']}, "
+              f"tracker resets: {r.get('tracker_resets', 0)}")
         if ff["dropped_ranges_s"]:
-            print(f"  atılan aralıklar (sn): {ff['dropped_ranges_s']}")
+            print(f"  dropped ranges (s): {ff['dropped_ranges_s']}")
     pt = r.get("pitch")
     if pt:
-        print(f"  saha dışı: {pt['off_pitch']} kişi tespiti (%{100 * pt['off_ratio']:.1f}; "
-              f"sebep {pt['off_by_reason']}), yan çizgi bulunan kare %{100 * pt['touchline_found_ratio']:.0f}")
+        print(f"  off pitch: {pt['off_pitch']} person detections ({100 * pt['off_ratio']:.1f}%; "
+              f"reason {pt['off_by_reason']}), frames with a touchline found {100 * pt['touchline_found_ratio']:.0f}%")
     tm = r.get("team")
     if tm:
-        print(f"  takım: iz sayısı {tm['tracks_by_team']}, iz içi A<->B değişimi (ID switch şüphesi) {tm['switch_suspects']}, takım<->diğer {tm['switch_team_other']}, kümeler (Lab merkez, iz): "
+        print(f"  teams: tracks {tm['tracks_by_team']}, A<->B changes inside a track (suspected ID switch) {tm['switch_suspects']}, team<->other {tm['switch_team_other']}, clusters (Lab centre, tracks): "
               f"{[(c['center_Lab'], c['tracks']) for c in tm['clusters']]}")
     b = r.get("ball")
     if b:
-        print(f"  top: tespit %{100 * b['ball_ratio_detected']:.1f} (güvenilir "
-              f"%{100 * b['ball_ratio_trusted']:.1f}, şüpheli {b['suspicious_frames']} kare, "
-              f"hareketli tercih {b['preferred_moving_frames']} kare), doldurmayla "
-              f"%{100 * b['ball_ratio_with_fill']:.1f} ({b['filled_frames']} kare, "
-              f"{b['gaps_filled']} boşluk)")
-    print(f"  rapor: {r['run_dir']}/report.json")
+        print(f"  ball: detected {100 * b['ball_ratio_detected']:.1f}% (trusted "
+              f"{100 * b['ball_ratio_trusted']:.1f}%, suspicious {b['suspicious_frames']} frames, "
+              f"moving preferred {b['preferred_moving_frames']} frames), with filling "
+              f"{100 * b['ball_ratio_with_fill']:.1f}% ({b['filled_frames']} frames, "
+              f"{b['gaps_filled']} gaps)")
+    print(f"  report: {r['run_dir']}/report.json")
     if a.preview:
-        print(f"  önizleme: {r['run_dir']}/preview.mp4")
+        print(f"  preview: {r['run_dir']}/preview.mp4")
 
 
 if __name__ == "__main__":

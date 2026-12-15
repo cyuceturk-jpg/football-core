@@ -1,8 +1,8 @@
-"""Hesaplama cihazı seçimi: tek yer burası (docs/04, taşınabilirlik kuralı).
+"""Compute device selection: the single place for it (portability rule).
 
-Sıra: cuda (bulut NVIDIA) > mps (Apple Silicon) > cpu.
-PyTorch kurulu değilse "cpu" döner; böylece model gerektirmeyen
-aşamalar torch olmadan da çalışır.
+Order: cuda (cloud NVIDIA) > mps (Apple Silicon) > cpu.
+If PyTorch is not installed it returns "cpu", so stages that need no model
+also run without torch.
 """
 
 from __future__ import annotations
@@ -11,10 +11,10 @@ import os
 
 
 def select_device(prefer: str | None = None) -> str:
-    """Kullanılacak cihaz adını döndürür ("cuda", "mps" veya "cpu").
+    """Return the device name to use ("cuda", "mps" or "cpu").
 
-    `prefer` verilirse (ya da FUTBOL_DEVICE ortam değişkeni) ve o cihaz
-    kullanılabilirse o seçilir.
+    If `prefer` (or the FUTBOL_DEVICE environment variable) is given and that
+    device is available, it is chosen.
     """
     prefer = prefer or os.environ.get("FUTBOL_DEVICE")
     try:
@@ -34,7 +34,7 @@ def select_device(prefer: str | None = None) -> str:
 
 
 def select_hwaccel() -> str | None:
-    """Video donanım çözücü türü: Mac'te videotoolbox, NVIDIA'da cuda."""
+    """Hardware video decoder type: videotoolbox on Mac, cuda on NVIDIA."""
     try:
         from av.codec.hwaccel import hwdevices_available
     except ImportError:

@@ -1,35 +1,38 @@
-"""Homografi prototipi ve kuşbakışı radar (docs/08 madde 4, ilk adım).
+"""Homography prototype and bird's-eye radar (first step).
 
-Yöntem:
-  1. İlk karede elle girilen >= 4 görüntü <-> saha noktasından homografi H_0 (saha metre -> görüntü
-     orijinal pikseli), `cv2.findHomography` (4'ten fazla noktada en küçük kareler).
-  2. Kareden kareye taşıma: kamera aşamasının (camera.py) ardışık kare dönüşümü A_t (önceki kare
-     orijinal pikseli -> bu kare) ile H_t = A_t @ H_{t-1}.
-  3. Oyuncunun ayak noktası (kutunun alt ortası) H_t^-1 ile saha koordinatına izdüşer -> radar.
-  4. Anahtar kareler (isteğe bağlı, YAML `keyframes:`): ara karelere de elle nokta girilir. İki anahtar
-     kare arasında ileri ve geri taşınan H zamana göre karıştırılır (chain_homographies); birikmiş
-     kayma böylece düzeltilir. Her anahtar karede "ileri taşınmış H" ile "elle H" farkı metre olarak
-     radar_summary.json'a yazılır (drift_at_keyframes): taşımanın kaymasının doğrudan ölçüsü.
+Method:
+  1. A homography H_0 from >= 4 hand-entered image <-> pitch points in the first frame (pitch metres ->
+     image original pixels), `cv2.findHomography` (least squares with more than 4 points).
+  2. Frame-to-frame propagation: with the consecutive-frame transform A_t of the camera stage
+     (camera.py; original pixel of the previous frame -> this frame), H_t = A_t @ H_{t-1}.
+  3. The player's foot point (bottom centre of the box) is projected to pitch coordinates with H_t^-1 -> radar.
+  4. Keyframes (optional, YAML `keyframes:`): points are also entered by hand on intermediate frames.
+     Between two keyframes the H propagated forward and backward is blended by time (chain_homographies);
+     accumulated drift is corrected this way. At every keyframe the difference between the "forward-propagated H"
+     and the "hand-set H" is written in metres to radar_summary.json (drift_at_keyframes): a direct
+     measure of the propagation drift.
 
-Saha dışı görevli eleme (11.12.2026; ölçüm: docs/13):
-  Rol sınıflı fine-tune modeli reklam panosu önündeki sarı yelekli görevlileri "hakem" sanıyor.
-  Homografi onların sahaya göre konumunu verir: rolü "referee" olan ve karelerinin en az
-  `min_ratio`'sinde saha dikdörtgeninin `margin_m` dışında kalan iz `excluded` tablosuna yazılır
-  (render çizmez, stats saymaz). Yan hakem çizginin hemen dışında koşar (0-2 m); `margin_m` onu
-  içeride tutar. Yalnız rolü "referee" olan izler elenir, oyuncu ve kaleciye dokunulmaz.
+Off-pitch official filtering:
+  The role-class fine-tuned model takes officials in yellow vests in front of the advertising boards for
+  "referees". The homography gives their position relative to the pitch: a track whose role is "referee"
+  and that is more than `margin_m` outside the pitch rectangle in at least `min_ratio` of its frames is
+  written to the `excluded` table (render does not draw it, stats does not count it). The assistant referee
+  runs just outside the line (0-2 m); `margin_m` keeps them inside. Only tracks whose role is "referee" are
+  excluded; players and goalkeepers are left alone.
 
-Bilinen sınırlar (prototip):
-  - A_t kısmi afin (kaydırma, dönme, ölçek): kameranın pan/tilt'i perspektifi de değiştirir, bu
-    modellenmez. Hata zamanla birikir (camera.py ölçümü: 24 karede p90 ~6 px; 30 sn'de metrelerce
-    olabilir, ölçülmeli). Kalıcı çözüm: belirli aralıkla saha çizgisi eşleştirmesiyle H'yi düzeltmek.
-  - Kamera sıfırlaması (kesme, atılan kare) sonrası H bilinmez: sonraki anahtar kareye kadar radar
-    yazılmaz (anahtar kareden geriye taşıma kesmeye kadar uzanır).
-  - Koşu sonrası çalışır ve tabloları tek seferde okur (klip ölçeğinde; maç ölçeği için pencere
-    pencere okunmalı).
+Known limits (prototype):
+  - A_t is a partial affine (shift, rotation, scale): the camera's pan/tilt also changes the perspective,
+    which is not modelled. The error accumulates over time (camera.py measurement: p90 ~6 px over 24 frames;
+    it can be metres over 30 s and should be measured). A lasting fix: correct H at intervals by
+    matching pitch lines.
+  - After a camera reset (cut, dropped frame) H is unknown: no radar is written until the next keyframe
+    (propagation backward from a keyframe reaches back to the cut).
+  - It runs after the run and reads the tables in one go (clip scale; for match scale it should be read
+    window by window).
 
-Kullanım:
-    futbol-radar runs/<koşu> --points configs/homography/<klip>.yaml   # radar + homography tabloları
-    futbol-render runs/<koşu> --radar                                   # köşede radar, sahada çizgiler
+Usage:
+    futbol-radar runs/<run> --points configs/homography/<clip>.yaml   # radar + homography tables
+    futbol-render runs/<run> --radar                                   # radar in the corner, lines on the pitch
 """
 
 from __future__ import annotations
@@ -49,16 +52,16 @@ L, W = 105.0, 68.0
 
 
 def pitch_lines(length: float = L, width: float = W, n_arc: int = 48) -> list[np.ndarray]:
-    """Saha çizgileri (metre), her biri (N,2) çoklu çizgi. FIFA ölçüleri."""
+    """Pitch lines (metres), each an (N,2) polyline. FIFA dimensions."""
     lines = [np.array([[0, 0], [length, 0], [length, width], [0, width], [0, 0]], float),
              np.array([[length / 2, 0], [length / 2, width]], float)]
     a = np.linspace(0, 2 * np.pi, n_arc)
     lines.append(np.c_[length / 2 + 9.15 * np.cos(a), width / 2 + 9.15 * np.sin(a)])
     for x0, s in ((0.0, 1), (length, -1)):
-        for d, h in ((16.5, 40.32), (5.5, 18.32)):     # ceza sahası, kale alanı
+        for d, h in ((16.5, 40.32), (5.5, 18.32)):     # penalty area, six-yard box
             y0 = (width - h) / 2
             lines.append(np.array([[x0, y0], [x0 + s * d, y0], [x0 + s * d, y0 + h], [x0, y0 + h]], float))
-        # Ceza yayı: penaltı noktası (11 m) merkezli 9,15 m yayın ceza sahası dışında kalan kısmı
+        # Penalty arc: the part of the 9.15 m arc centred on the penalty spot (11 m) that lies outside the penalty area
         ang = np.arccos((16.5 - 11.0) / 9.15)
         t = np.linspace(-ang, ang, 16)
         lines.append(np.c_[x0 + s * (11.0 + 9.15 * np.cos(t)), width / 2 + 9.15 * np.sin(t)])
@@ -66,26 +69,26 @@ def pitch_lines(length: float = L, width: float = W, n_arc: int = 48) -> list[np
 
 
 def spots(length: float = L, width: float = W) -> np.ndarray:
-    """Penaltı noktaları ve orta nokta (metre). Konuma özel top kuralı için (docs/08 not 1)."""
+    """Penalty spots and centre spot (metres). For a position-specific ball rule."""
     return np.array([[11.0, width / 2], [length / 2, width / 2], [length - 11.0, width / 2]])
 
 
 def homography_from_points(points: list[dict[str, Any]]) -> np.ndarray:
-    """Saha (metre) -> görüntü (orijinal piksel) homografisi."""
+    """Homography from pitch (metres) to image (original pixels)."""
     import cv2
 
     src = np.array([p["pitch"] for p in points], np.float64)
     dst = np.array([p["image"] for p in points], np.float64)
     if len(src) < 4:
-        raise ValueError("homografi için en az 4 nokta gerekli")
+        raise ValueError("a homography needs at least 4 points")
     H, _ = cv2.findHomography(src, dst, 0)
     if H is None:
-        raise ValueError("homografi hesaplanamadı (noktalar aynı doğru üzerinde olabilir)")
+        raise ValueError("homography could not be computed (the points may be collinear)")
     return H / H[2, 2]
 
 
 def project(H: np.ndarray, pts: np.ndarray) -> np.ndarray:
-    """(N,2) noktaları H ile taşır."""
+    """Map (N,2) points with H."""
     p = np.c_[pts, np.ones(len(pts))] @ H.T
     return p[:, :2] / p[:, 2:3]
 
@@ -95,13 +98,13 @@ def _affine3(r: dict[str, Any]) -> np.ndarray:
 
 
 def load_keyframes(cfg: dict[str, Any]) -> list[tuple[int, list[dict[str, Any]]]]:
-    """YAML'dan anahtar kareler: üst düzey `frame` + `points` ilki, `keyframes:` listesi ek kareler.
-    Kare numarasına göre sıralı (kare, noktalar) listesi döner."""
+    """Keyframes from the YAML: the top-level `frame` + `points` is the first, the `keyframes:` list gives extra ones.
+    Returns a list of (frame, points) sorted by frame number."""
     keys = [(int(cfg.get("frame", 0)), cfg["points"])]
     keys += [(int(k["frame"]), k["points"]) for k in cfg.get("keyframes") or []]
     frames = [f for f, _ in keys]
     if len(set(frames)) != len(frames):
-        raise ValueError(f"aynı kare iki kez anahtar kare: {frames}")
+        raise ValueError(f"the same frame is a keyframe twice: {frames}")
     return sorted(keys, key=lambda x: x[0])
 
 
@@ -111,13 +114,13 @@ def _norm(H: np.ndarray) -> np.ndarray:
 
 def chain_homographies(frames: list[int], A: dict[int, np.ndarray], reset: dict[int, bool],
                        keys: dict[int, np.ndarray]) -> tuple[dict[int, np.ndarray], dict[int, np.ndarray]]:
-    """Her kare için H'yi anahtar karelerden kamera hareketiyle taşır.
+    """Propagate H from the keyframes to every frame with the camera motion.
 
-    İleri: H_t = A_t @ H_{t-1} (en yakın önceki anahtar kareden). Geri: H_{t-1} = A_t^-1 @ H_t (en
-    yakın sonraki anahtar kareden). İki anahtar kare arasında ikisi zamana göre doğrusal karıştırılır:
-    w = (t - k_i) / (k_{i+1} - k_i), H = (1-w)·H_ileri + w·H_geri (h22 = 1 normalize). Böylece
-    anahtar karede sıçrama olmaz, birikmiş kayma aradaki karelere dağılır. Kesme (reset) zinciri keser.
-    Dönüş: (kare -> karışık H, anahtar kare -> o kareye ileri taşınmış H; kayma ölçümü için)."""
+    Forward: H_t = A_t @ H_{t-1} (from the nearest previous keyframe). Backward: H_{t-1} = A_t^-1 @ H_t (from
+    the nearest next keyframe). Between two keyframes the two are blended linearly by time:
+    w = (t - k_i) / (k_{i+1} - k_i), H = (1-w)·H_forward + w·H_backward (normalised so h22 = 1). So there
+    is no jump at a keyframe and the accumulated drift is spread over the frames in between. A cut (reset) breaks the chain.
+    Returns (frame -> blended H, keyframe -> the H propagated forward to that frame; for measuring the drift)."""
     fwd: dict[int, tuple[np.ndarray, int]] = {}
     arrived: dict[int, np.ndarray] = {}
     H, src = None, None
@@ -153,7 +156,7 @@ def chain_homographies(frames: list[int], A: dict[int, np.ndarray], reset: dict[
 
 
 def outside_distance(px: np.ndarray, py: np.ndarray, length: float = L, width: float = W) -> np.ndarray:
-    """Noktanın saha dikdörtgenine uzaklığı (metre); sahanın içinde 0."""
+    """Distance of a point from the pitch rectangle (metres); 0 inside the pitch."""
     dx = np.maximum(np.maximum(-px, px - length), 0.0)
     dy = np.maximum(np.maximum(-py, py - width), 0.0)
     return np.hypot(dx, dy)
@@ -161,7 +164,7 @@ def outside_distance(px: np.ndarray, py: np.ndarray, length: float = L, width: f
 
 def outside_officials(roles: dict[int, str], radar_rows: list[dict[str, Any]], margin_m: float = 2.0,
                       min_ratio: float = 0.5, role: str = "referee") -> list[dict[str, Any]]:
-    """Rolü `role` olan ve karelerinin >= min_ratio'sinde sahanın margin_m dışında kalan izler."""
+    """Tracks whose role is `role` and that are more than margin_m outside the pitch in >= min_ratio of their frames."""
     by_track: dict[int, list[dict[str, Any]]] = {}
     for r in radar_rows:
         by_track.setdefault(int(r["track_id"]), []).append(r)
@@ -179,13 +182,13 @@ def outside_officials(roles: dict[int, str], radar_rows: list[dict[str, Any]], m
 
 
 def excluded_track_ids(run_dir: str | Path) -> set[int]:
-    """`futbol-radar`ın elediği izler (yoksa boş küme)."""
+    """Tracks excluded by `futbol-radar` (empty set if none)."""
     t = read_run_table(Path(run_dir), "excluded")
     return {int(i) for i in t["track_id"]} if t else set()
 
 
 def track_roles(trk: dict[str, Any]) -> dict[int, str]:
-    """İz başına çoğunluk rolü ("" = rol yok). tracks tablosunda `role` yoksa boş."""
+    """Majority role per track ("" = no role). Empty if the tracks table has no `role`."""
     if "role" not in trk:
         return {}
     votes: dict[int, dict[str, int]] = {}
@@ -197,8 +200,8 @@ def track_roles(trk: dict[str, Any]) -> dict[int, str]:
 
 
 def drift_m(H_pred: np.ndarray, H_key: np.ndarray, image_pts: np.ndarray, step: float = 40.0) -> dict[str, float]:
-    """İleri taşınmış H ile elle girilen H arasındaki fark (metre): anahtar kare noktalarının
-    kapsadığı görüntü dikdörtgeninde ızgara noktaları iki H ile sahaya izdüşürülür."""
+    """Difference (metres) between the forward-propagated H and the hand-set H: grid points in the image
+    rectangle covered by the keyframe points are projected to the pitch with both H."""
     (x0, y0), (x1, y1) = image_pts.min(0), image_pts.max(0)
     gx, gy = np.meshgrid(np.arange(x0, x1 + 1, step), np.arange(y0, y1 + 1, step))
     g = np.c_[gx.ravel(), gy.ravel()]
@@ -209,7 +212,7 @@ def drift_m(H_pred: np.ndarray, H_key: np.ndarray, image_pts: np.ndarray, step: 
 
 def build_radar(run_dir: str | Path, points_file: str | Path, margin_m: float = 2.0,
                 min_ratio: float = 0.5, exclude_officials: bool = True) -> dict[str, Any]:
-    """Koşunun camera ve tracks tablolarından homography ve radar tablolarını yazar."""
+    """Write the homography and radar tables from the run's camera and tracks tables."""
     import yaml
 
     run_dir = Path(run_dir)
@@ -242,7 +245,7 @@ def build_radar(run_dir: str | Path, points_file: str | Path, margin_m: float = 
         H = Hs.get(f)
         if H is None:
             if seen and lost_at is None:
-                lost_at = t       # kesme sonrası (sonraki anahtar kareye kadar) H bilinmez
+                lost_at = t       # after a cut (until the next keyframe) H is unknown
             continue
         seen = True
         homo_rows.append({"t": t, "frame": f, **{f"h{i}{j}": float(H[i, j]) for i in range(3) for j in range(3)}})
@@ -258,7 +261,7 @@ def build_radar(run_dir: str | Path, points_file: str | Path, margin_m: float = 
     for name, rows in (("homography", homo_rows), ("radar", radar_rows), ("excluded", excluded)):
         d = run_dir / name
         if not rows:
-            for old in d.glob("part-*.parquet"):      # eski koşudan kalan tablo yeni sonucu bozmasın
+            for old in d.glob("part-*.parquet"):      # a table left from an old run must not corrupt the new result
                 old.unlink()
             continue
         d.mkdir(exist_ok=True)
@@ -280,7 +283,7 @@ def build_radar(run_dir: str | Path, points_file: str | Path, margin_m: float = 
 
 
 class RadarView:
-    """Önizleme karesine kuşbakışı radar (sağ alt köşe) ve sahaya izdüşen çizgiler."""
+    """Bird's-eye radar on the preview frame (bottom-right corner) and the lines projected onto the pitch."""
 
     def __init__(self, scale_px_per_m: float = 3.0, margin: int = 6) -> None:
         self.s = scale_px_per_m
@@ -288,11 +291,11 @@ class RadarView:
         self.lines = pitch_lines()
 
     def draw_lines_on_frame(self, cv2, img, H: np.ndarray, sx: float, sy: float) -> None:
-        """Homografiyle sahaya izdüşen çizgileri kareye çizer (doğruluğu gözle kontrol için)."""
+        """Draw the pitch lines projected through the homography on the frame (to check accuracy by eye)."""
         S = np.diag([1 / sx, 1 / sy, 1.0])
         Hw = S @ H
         for ln in self.lines:
-            # Uzun çizgileri ara noktalarla böl (perspektifte düz kalır ama kırpma için güvenli)
+            # Split long lines with intermediate points (they stay straight under perspective but this is safe for clipping)
             dense = np.vstack([np.linspace(a, b, 20) for a, b in zip(ln[:-1], ln[1:])])
             p = np.c_[dense, np.ones(len(dense))] @ Hw.T
             ok = p[:, 2] > 1e-6
@@ -320,17 +323,17 @@ class RadarView:
             p = (int(px * s + m), int(py * s + m))
             cv2.circle(roi, p, 3, c, -1, cv2.LINE_AA)
             cv2.circle(roi, p, 3, (0, 0, 0), 1, cv2.LINE_AA)
-        cv2.putText(img, "radar (homografi PROTOTIP, tahmini 4+ nokta)", (x0, y0 - 5),
+        cv2.putText(img, "radar (homography PROTOTYPE, estimated 4+ points)", (x0, y0 - 5),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1, cv2.LINE_AA)
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(description="Homografi prototipi: radar tablosu üret (modelsiz)")
+    p = argparse.ArgumentParser(description="Homography prototype: build the radar table (no model)")
     p.add_argument("run", type=Path)
-    p.add_argument("--points", type=Path, required=True, help="configs/homography/<klip>.yaml")
+    p.add_argument("--points", type=Path, required=True, help="configs/homography/<clip>.yaml")
     p.add_argument("--margin-m", type=float, default=2.0,
-                   help="rolü hakem olan iz sahanın bu kadar dışındaysa elenir (varsayılan 2 m)")
-    p.add_argument("--no-exclude-officials", action="store_true", help="saha dışı görevli elemeyi kapat")
+                   help="a track whose role is referee is excluded if it is this far outside the pitch (default 2 m)")
+    p.add_argument("--no-exclude-officials", action="store_true", help="turn off off-pitch official exclusion")
     a = p.parse_args(argv)
     print(json.dumps(build_radar(a.run, a.points, margin_m=a.margin_m,
                                  exclude_officials=not a.no_exclude_officials), ensure_ascii=False, indent=2))

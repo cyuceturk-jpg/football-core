@@ -1,19 +1,19 @@
-"""README demosu: önizleme (solda) + kuşbakışı radar (sağda) yan yana, kısa GIF (ve isteğe bağlı MP4).
+"""README demo: preview (left) + bird's-eye radar (right) side by side, a short GIF (and optionally an MP4).
 
-Girdi bir bench koşusudur; radar için önce `futbol-radar` çalışmış olmalı (homografi
-noktaları). Pas okları için `futbol-passes`. Akış:
-  1. Koşunun önizlemesi (`preview.mp4`) yoksa ya da --rerender verilirse render.py ile üretilir.
-  2. İstenen aralıktaki (--start, --seconds) kareler --fps hızında örneklenir.
-  3. Sağ panel: radar tablosundaki oyuncular (kare başına takım rengi), son 1 sn izi ve
-     topun homografiyle sahaya izdüşümü (top havadaysa yanlış yere düşer: YAKLAŞIK).
-  4. Pillow ile GIF (ortak palet, döngü). --mp4 ile aynı karelerden H.264 de yazılır.
+The input is a bench run; for the radar `futbol-radar` must have been run first (homography
+points). For pass arrows, `futbol-passes`. Flow:
+  1. If the run's preview (`preview.mp4`) is missing or --rerender is given, it is produced with render.py.
+  2. Frames in the requested range (--start, --seconds) are sampled at --fps.
+  3. Right panel: the players in the radar table (team colour per frame), the last 1 s of trail and
+     the projection of the ball onto the pitch through the homography (if the ball is in the air it lands in the wrong place: APPROXIMATE).
+  4. A GIF with Pillow (shared palette, loop). With --mp4 an H.264 file is also written from the same frames.
 
-Lisans notu: Yayın kliplerinden üretilen GIF YALNIZ yerelde kalır (yayın hakkı;
-CLAUDE.md). README'ye konacak GIF kendi (izinli) çekimimizden üretilmeli. Çıktının varsayılan
-yeri koşu klasörüdür (runs/ git dışı).
+Licence note: a GIF made from broadcast clips stays LOCAL only (broadcast rights). A GIF to be put in the
+README must be made from our own (permitted) footage. The default output location is the run folder
+(runs/ is outside git).
 
-Kullanım:
-  python scripts/make_demo.py runs/<koşu> --start 8 --seconds 10 --fps 10 --width 1100 [--mp4]
+Usage:
+  python scripts/make_demo.py runs/<run> --start 8 --seconds 10 --fps 10 --width 1100 [--mp4]
 """
 from __future__ import annotations
 
@@ -47,11 +47,11 @@ def group_by_frame(d: dict[str, list] | None) -> dict[int, list[dict]]:
 
 
 class RadarPanel:
-    """Büyük radar paneli: saha çizgileri, oyuncu noktaları, kısa iz ve top."""
+    """Large radar panel: pitch lines, player dots, a short trail and the ball."""
 
     def __init__(self, height: int, trail_frames: int) -> None:
         self.m = 16
-        self.s = (height - 2 * self.m - 28) / W          # px / metre, panel yüksekliğine sığdır
+        self.s = (height - 2 * self.m - 28) / W          # px / metre, fit to the panel height
         self.w = int(L * self.s) + 2 * self.m
         self.h = height
         self.trail: dict[int, deque] = {}
@@ -94,7 +94,7 @@ class RadarPanel:
 
 
 def ball_on_pitch(ball_rows: list[dict], hrow: list[dict]) -> tuple[float, float] | None:
-    """Top piksel konumunu (orijinal piksel) homografinin tersiyle saha metresine çevirir."""
+    """Convert the ball pixel position (original pixels) to pitch metres with the inverse of the homography."""
     if not ball_rows or not hrow:
         return None
     H = np.array([[hrow[0][f"h{i}{j}"] for j in range(3)] for i in range(3)], np.float64)
@@ -108,15 +108,15 @@ def ball_on_pitch(ball_rows: list[dict], hrow: list[dict]) -> tuple[float, float
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("run", type=Path)
-    p.add_argument("--start", type=float, default=0.0, help="saniye (klip başına göre)")
+    p.add_argument("--start", type=float, default=0.0, help="seconds (relative to the clip start)")
     p.add_argument("--seconds", type=float, default=10.0)
-    p.add_argument("--fps", type=float, default=10.0, help="GIF kare hızı")
-    p.add_argument("--width", type=int, default=960, help="toplam genişlik (px)")
-    p.add_argument("--colors", type=int, default=96, help="GIF palet renk sayısı (boyut için)")
-    p.add_argument("--out", type=Path, help="varsayılan: <koşu>/demo.gif")
-    p.add_argument("--mp4", action="store_true", help="aynı karelerden demo.mp4 de yaz")
-    p.add_argument("--rerender", action="store_true", help="preview.mp4'ü yeniden üret")
-    p.add_argument("--video", type=Path, help="koşudaki video yolu taşındıysa")
+    p.add_argument("--fps", type=float, default=10.0, help="GIF frame rate")
+    p.add_argument("--width", type=int, default=960, help="total width (px)")
+    p.add_argument("--colors", type=int, default=96, help="number of GIF palette colours (for size)")
+    p.add_argument("--out", type=Path, help="default: <run>/demo.gif")
+    p.add_argument("--mp4", action="store_true", help="also write demo.mp4 from the same frames")
+    p.add_argument("--rerender", action="store_true", help="regenerate preview.mp4")
+    p.add_argument("--video", type=Path, help="if the video path in the run has moved")
     a = p.parse_args(argv)
 
     import cv2
@@ -126,7 +126,7 @@ def main(argv: list[str] | None = None) -> None:
     rep = json.loads((run / "report.json").read_text())
     radar = read_run_table(run, "radar")
     if radar is None:
-        p.error("koşuda radar tablosu yok: önce futbol-radar <koşu> --points configs/homography/<klip>.yaml")
+        p.error("the run has no radar table: first run futbol-radar <run> --points configs/homography/<clip>.yaml")
     preview = run / "preview.mp4"
     if a.rerender or not preview.exists():
         from futbol.render import render_run
@@ -150,7 +150,7 @@ def main(argv: list[str] | None = None) -> None:
         for i, fr in enumerate(c.decode(video=0)):
             if i >= f1:
                 break
-            # İz çizgisi için aradaki karelerin radar konumu da panele işlenir (çizilmeden).
+            # For the trail, the radar positions of the frames in between are also fed to the panel (without drawing).
             if i < f0 - int(fps_src):
                 continue
             img = fr.to_ndarray(format="rgb24")
@@ -158,8 +158,8 @@ def main(argv: list[str] | None = None) -> None:
                 panel = RadarPanel(img.shape[0], trail_frames=max(2, int(fps_src)))
             team = {**team_track, **{int(r["track_id"]): int(r["team"]) for r in by_team.get(i, [])}}
             rimg = panel.draw(cv2, by_radar.get(i, []), team, ball_on_pitch(by_ball.get(i, []), by_h.get(i, [])),
-                              "radar (homografi: elle 4+ nokta, YAKLASIK)")
-            # Zamana göre örnekle (25 fps -> 10 fps gibi tam bölünmeyen oranlarda da süre doğru kalır).
+                              "radar (homography: hand-set 4+ points, APPROXIMATE)")
+            # Sample by time (the duration stays right even for non-integer ratios such as 25 fps -> 10 fps).
             slot = int((i - f0) * a.fps / fps_src) if i >= f0 else -1
             if slot < 0 or slot == last_slot:
                 continue
@@ -168,11 +168,11 @@ def main(argv: list[str] | None = None) -> None:
             h = int(round(both.shape[0] * a.width / both.shape[1]))
             frames.append(cv2.resize(both, (a.width, h), interpolation=cv2.INTER_AREA))
     if not frames:
-        p.error("seçilen aralıkta kare yok (--start/--seconds)")
+        p.error("no frames in the selected range (--start/--seconds)")
 
     out = a.out or run / "demo.gif"
     out.parent.mkdir(parents=True, exist_ok=True)
-    # Ortak palet: ortadaki kareden (renk titremesini azaltır), dithering kapalı (boyut küçük kalır).
+    # Shared palette: from the middle frame (reduces colour flicker), dithering off (keeps the size small).
     pal = Image.fromarray(frames[len(frames) // 2]).quantize(colors=a.colors, method=Image.Quantize.MEDIANCUT)
     imgs = [Image.fromarray(f).quantize(palette=pal, dither=Image.Dither.NONE) for f in frames]
     imgs[0].save(out, save_all=True, append_images=imgs[1:], duration=int(round(1000 / a.fps)), loop=0,

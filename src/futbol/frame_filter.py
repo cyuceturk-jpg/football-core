@@ -1,19 +1,19 @@
-"""Kare filtresi: oyun görüntüsü olmayan kareleri istatistikten çıkarır.
+"""Frame filter: removes frames that are not live play from the statistics.
 
-Yayında tribün, yakın çekim (oyuncu, yedek kulübesi), tekrar gösterimi ya da
-ekrana gelen başka bir pencere gibi kareler vardır. Bunlar koşu, pas ve takip
-istatistiğini bozar. Her kare için üç ucuz kontrol yapılır:
+A broadcast contains crowd shots, close-ups (a player, the bench), replays or another
+window shown on screen. These distort run, pass and tracking statistics. Three cheap
+checks are made on each frame:
 
-  1. yeşil oran   : karenin ne kadarı çim yeşili (HSV ton aralığı)  >= green_min
-  2. oyuncu boyu  : kişi kutularının medyan yüksekliği / kare yüksekliği <= height_max
-  3. kişi sayısı  : >= person_min
+  1. green ratio  : fraction of the frame that is grass green (HSV hue range)  >= green_min
+  2. player size  : median person box height / frame height <= height_max
+  3. person count : >= person_min
 
-Kare en az `min_passed` kontrolü geçerse "geçerli" sayılır. Varsayılan 3 (hepsi):
-ölçümde 1 ("üçü de kalırsa at") yedek kulübesi yakın çekimini kaçırdı ve
-kararı 44 kez açıp kapadı (bkz. docs/06, "Kare filtresi").
+A frame is "valid" if it passes at least `min_passed` checks. The default is 3 (all):
+in measurements 1 ("drop only if all three fail") missed a bench close-up and
+flipped its decision on and off 44 times.
 
-Atılan karelerde takip çalışmaz; atılan bir bölümden sonraki ilk geçerli
-karede takip sıfırlanır (track.py). Eşikler docs/06'da ölçüldü.
+Tracking does not run on dropped frames; on the first valid frame after a dropped
+stretch the tracker is reset (track.py). The thresholds were measured on the project clips.
 """
 
 from __future__ import annotations
@@ -27,21 +27,21 @@ from futbol.io.source import Frame
 
 CHECKS = ("green", "height", "persons")
 
-# OpenCV HSV: ton 0-180. Çim ~35-80; geniş tutuldu (gölge, sarımsı çim, yapay çim).
+# OpenCV HSV: hue 0-180. Grass is ~35-80; kept wide (shadow, yellowish grass, artificial turf).
 _HUE_LO, _HUE_HI, _SAT_MIN, _VAL_MIN = 30, 90, 40, 40
 
 
 def grass_mask(hsv: np.ndarray) -> np.ndarray:
-    """OpenCV HSV dizisinde (son eksen H,S,V) çim yeşili piksellerin boolean maskesi.
+    """Boolean mask of grass-green pixels in an OpenCV HSV array (last axis H,S,V).
 
-    Kare filtresi, saha maskesi (pitch.py) ve forma rengi (team.py) aynı eşiği kullanır.
+    The frame filter, the pitch mask (pitch.py) and the shirt colour (team.py) use the same threshold.
     """
     return ((hsv[..., 0] >= _HUE_LO) & (hsv[..., 0] <= _HUE_HI) & (hsv[..., 1] >= _SAT_MIN)
             & (hsv[..., 2] >= _VAL_MIN))
 
 
 def green_ratio(image: np.ndarray, size: tuple[int, int] = (160, 90)) -> float:
-    """RGB karede çim yeşili piksellerin oranı (küçültülmüş karede, ~0,2 ms)."""
+    """Fraction of grass-green pixels in an RGB frame (on a downscaled frame, ~0.2 ms)."""
     import cv2
 
     small = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
@@ -50,10 +50,10 @@ def green_ratio(image: np.ndarray, size: tuple[int, int] = (160, 90)) -> float:
 
 def evaluate(green: float, heights: np.ndarray, *, green_min: float, height_max: float,
              person_min: int, min_passed: int) -> tuple[bool, list[str], float]:
-    """Üç kontrolü uygular. (geçerli mi, kalan kontroller, medyan boy) döndürür.
+    """Apply the three checks. Returns (valid, failed checks, median height).
 
-    `heights` kişi kutusu yükseklikleri / kare yüksekliği. Kişi yoksa boy
-    kontrolü de kalır (yakın çekimde model çoğu zaman kimseyi bulamaz).
+    `heights` are person box heights / frame height. With no people the height
+    check fails too (in a close-up the model usually finds nobody).
     """
     med_h = float(np.median(heights)) if len(heights) else 0.0
     passed = {
@@ -66,29 +66,29 @@ def evaluate(green: float, heights: np.ndarray, *, green_min: float, height_max:
 
 
 class FrameFilterStage:
-    """Tespitten sonra, takipten önce çalışır. `ctx.state['frame_ok']` yazar."""
+    """Runs after detection and before tracking. Writes `ctx.state['frame_ok']`."""
     name = "frame_filter"
 
     def __init__(self, fps: float, frame_height: int, green_min: float = 0.45,
                  height_max: float = 0.20, person_min: int = 8, min_passed: int = 3) -> None:
         if not 1 <= min_passed <= len(CHECKS):
-            raise ValueError("min_passed 1 ile 3 arasında olmalı")
+            raise ValueError("min_passed must be between 1 and 3")
         self.fps = fps
-        self.frame_height = frame_height  # orijinal piksel (tespit koordinatlarıyla aynı)
+        self.frame_height = frame_height  # original pixels (same as the detection coordinates)
         self.params = dict(green_min=green_min, height_max=height_max,
                            person_min=person_min, min_passed=min_passed)
-        self._ok: bool | None = None      # önceki karenin kararı (None: henüz kare yok)
-        self.segment = -1                 # geçerli bölüm sayacı; her yeni geçerli bölümde artar
+        self._ok: bool | None = None      # decision for the previous frame (None: no frame yet)
+        self.segment = -1                 # valid-segment counter; increases at each new valid segment
         self.frames = 0
         self.dropped = 0
         self.fail_counts = {c: 0 for c in CHECKS}
-        self.dropped_ranges: list[list[float]] = []  # [başlangıç sn, bitiş sn]
+        self.dropped_ranges: list[list[float]] = []  # [start s, end s]
 
     def process(self, frame: Frame, ctx) -> dict[str, list[dict[str, Any]]]:
         det = ctx.state.get("detections")
         self.frames += 1
         if det is None:
-            # Bu karede tespit yok (every_n > 1): önceki kararı koru.
+            # No detection on this frame (every_n > 1): keep the previous decision.
             ok = self._ok is not False
             ctx.state["frame_ok"] = ok
             if not ok:

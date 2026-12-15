@@ -1,10 +1,11 @@
-"""İzlere okunur ad: "Beyaz Player1", "Lacivert Player3" (11.12.2026).
+"""Readable names for tracks: "White Player1", "Navy Player3".
 
-Takım adı formanın renginden (appearance tablosundaki Lab medyanı), numara takım içinde izin ilk
-göründüğü sıradan gelir. Kaleci ve hakem takım ayrımında "diğer" olduğundan "Diğer" adını alır.
+The team name comes from the shirt colour (the Lab median in the appearance table); the number comes
+from the order in which the track first appears within the team. The keeper and the referee are
+"other" in team separation, so they get the name "Other".
 
-Sınır: ad bir İZE verilir, gerçek oyuncuya değil. Takip kopunca aynı oyuncu yeni numara alır
-(forma numarası okuma ve kimlik eşleştirme henüz yok). Forma numarası değildir.
+Limit: the name is given to a TRACK, not to a real player. When tracking breaks, the same player gets
+a new number (no shirt-number reading or identity matching yet). It is not a shirt number.
 """
 
 from __future__ import annotations
@@ -15,28 +16,26 @@ import numpy as np
 
 from futbol.io.sink import read_run_table
 
-_ASCII = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
-
 
 def color_name(lab: tuple[float, float, float]) -> str:
-    """OpenCV 8 bit Lab (L 0-255, a ve b 128 ortalı) -> forma rengi adı."""
+    """OpenCV 8-bit Lab (L 0-255, a and b centred on 128) -> shirt colour name."""
     lum, a, b = float(lab[0]), float(lab[1]) - 128, float(lab[2]) - 128
     chroma = (a * a + b * b) ** 0.5
     if lum >= 180 and chroma < 20:
-        return "Beyaz"
+        return "White"
     if a >= 15:
-        return "Kırmızı" if b < a + 15 else "Turuncu"
+        return "Red" if b < a + 15 else "Orange"
     if b >= 25:
-        return "Sarı"
+        return "Yellow"
     if a <= -15:
-        return "Yeşil"
+        return "Green"
     if b <= -3 and lum < 190:
-        return "Lacivert" if lum < 150 else "Mavi"
-    return "Siyah" if lum < 80 else "Gri"
+        return "Navy" if lum < 150 else "Blue"
+    return "Black" if lum < 80 else "Gray"
 
 
 def player_names(run_dir: str | Path) -> dict[int, str]:
-    """{iz: ad}. Takım ya da renk tablosu yoksa boş."""
+    """{track: name}. Empty if the team or colour table is missing."""
     tf = read_run_table(run_dir, "team_frames")
     ap = read_run_table(run_dir, "appearance")
     trk = read_run_table(run_dir, "tracks")
@@ -53,10 +52,10 @@ def player_names(run_dir: str | Path) -> dict[int, str]:
         t = team_at.get((f, i))
         if t in colors:
             colors[t].append((lum, a, b))
-    label = {t: color_name(np.median(np.array(v), 0)) if v else f"Takım {'AB'[t]}" for t, v in colors.items()}
+    label = {t: color_name(np.median(np.array(v), 0)) if v else f"Team {'AB'[t]}" for t, v in colors.items()}
     if label[0] == label[1]:
         label = {t: f"{n} {'AB'[t]}" for t, n in label.items()}
-    label[2] = "Diğer"
+    label[2] = "Other"
 
     first: dict[int, tuple[int, float]] = {}
     for f, i, x in zip(trk["frame"], trk["track_id"], trk["foot_x"]):
@@ -74,5 +73,5 @@ def player_names(run_dir: str | Path) -> dict[int, str]:
 
 
 def short(name: str) -> str:
-    """Video üstü etiket (cv2 Türkçe harf çizemez): "Beyaz Player1" -> "Beyaz P1"."""
-    return name.replace("Player", "P").translate(_ASCII)
+    """Short label for drawing on video: "White Player1" -> "White P1"."""
+    return name.replace("Player", "P")

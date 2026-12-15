@@ -1,12 +1,12 @@
-"""runs/ altındaki eski koşuları runs/_arsiv/ altına TAŞIR (silmez). En yeni N koşu yerinde kalır.
+"""MOVES old runs under runs/ into runs/_archive/ (nothing is deleted). The newest N runs stay in place.
 
-- "_" ile başlayan klasörlere (ör. _kontrol: elle konan ekran görüntüleri, _arsiv, _leak) dokunulmaz.
-- Sıralama: klasör adının sonundaki zaman damgası (<klip>-YYYYMMDD-HHMMSS); yoksa değiştirilme zamanı.
-- Arşivde aynı ad varsa sonuna -1, -2 ... eklenir; hiçbir şeyin üzerine yazılmaz.
-- Dikkat: docs/ içindeki raporlar koşu klasörlerine yol veriyor; taşınan koşu runs/_arsiv/<ad> altında bulunur.
+- Folders starting with "_" (e.g. _check: hand-placed screenshots, _archive, _leak) are left alone.
+- Ordering: the timestamp at the end of the folder name (<clip>-YYYYMMDD-HHMMSS); otherwise the modification time.
+- If the same name exists in the archive, -1, -2 ... is appended; nothing is overwritten.
+- Note: reports may point to run folders; a moved run is found under runs/_archive/<name>.
 
-Kullanım:
-    python scripts/archive_runs.py                 # son 5 hariç taşı
+Usage:
+    python scripts/archive_runs.py                 # move all but the latest 5
     python scripts/archive_runs.py --keep 10 --dry-run
 """
 import argparse
@@ -32,7 +32,7 @@ def plan(runs: Path, keep: int) -> list[Path]:
 
 
 def archive(runs: Path, keep: int = 5, dry_run: bool = False) -> list[tuple[Path, Path]]:
-    dest_root = runs / "_arsiv"
+    dest_root = runs / "_archive"
     moves = []
     for src in plan(runs, keep):
         dst = dest_root / src.name
@@ -51,9 +51,9 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", type=Path, default=Path("runs"))
     ap.add_argument("--keep", type=int, default=5)
-    ap.add_argument("--dry-run", action="store_true", help="yalnız ne taşınacağını yaz")
+    ap.add_argument("--dry-run", action="store_true", help="only print what would be moved")
     a = ap.parse_args()
     mv = archive(a.runs, a.keep, a.dry_run)
     for s, d in mv:
-        print(f"{'(deneme) ' if a.dry_run else ''}{s} -> {d}")
-    print(f"{len(mv)} koşu {'taşınacak' if a.dry_run else 'taşındı'}; en yeni {a.keep} yerinde.")
+        print(f"{'(dry run) ' if a.dry_run else ''}{s} -> {d}")
+    print(f"{len(mv)} runs {'would be moved' if a.dry_run else 'moved'}; the newest {a.keep} stay in place.")

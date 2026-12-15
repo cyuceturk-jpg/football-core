@@ -1,49 +1,49 @@
-"""Top: aday takibi, sabit (şüpheli) adaylar, karede tek top seçimi, sahip ve sahiplik doldurma.
+"""Ball: candidate tracking, static (suspicious) candidates, one ball per frame, owner and possession filling.
 
-Pencere aşamasıdır (WindowStage): hem "aday sonradan hareket etti mi" hem de
-"top boşluktan sonra nerede çıktı" sorusu için geleceği görmek gerekir.
+This is a window stage (WindowStage): both "did the candidate move later" and
+"where did the ball reappear after a gap" need to see the future.
 
-1) Aday takibi ve sabit aday kuralı (11.12.2026)
-   COCO modeli penaltı noktasını top sanabiliyor. Her top tespiti, kamera hareketi
-   telafi edilerek (camera.py) kareden kareye bir "aday"a bağlanır.
-   - Aday, ilk konumundan (sahaya göre) `static_px + drift_px_per_frame x geçen kare`
-     kadar uzaklaşmışsa "hareketli"dir. Eşiğin zamanla büyümesi, kare kare kamera
-     tahmininin birikimli hatasını karşılar (ölçüm: docs/09). Aday `stale_s`'ten uzun
-     görünmezse referans yenilenir. Bu bayrak kalıcıdır: oraya hareket ederek gelmiş ve şimdi duran
-     top (serbest vuruş, faul, korner, taç) asla şüpheli olmaz.
-   - En az `min_obs` kez görülmüş ve görüldüğü süre boyunca hiç hareket etmemiş aday
-     SİLİNMEZ, `suspicious=True` işaretlenir. Daha az görülen aday hakkında karar
-     verilemez (havadaki topun tek karelik tespiti olabilir); şüpheli sayılmaz. Karar geriye dönüktür: aday sonradan hareket ederse ilk kareleri de
-     şüpheli sayılmaz.
-   - Aynı karede hareketli bir aday varsa o seçilir.
-   - Şüpheli tespitlerin sahibi yoktur ve sahiplik doldurmasında çapa olmaz.
-   Eşleştirme: en az 3 kare görülmüş ve hiç kımıldamamış aday yalnız dar yarıçapta
-   (static_px x 1,5) eşleşir; böylece üstünden geçen gerçek top penaltı noktasını
-   "hareketli" yapamaz. Yeni ve hareketli adaylar geniş yarıçapta (gate_px).
+1) Candidate tracking and the static-candidate rule
+   The COCO model can mistake the penalty spot for a ball. Every ball detection is linked from
+   frame to frame to a "candidate", with the camera motion compensated (camera.py).
+   - A candidate is "moving" if it has moved from its first position (relative to the pitch) by
+     `static_px + drift_px_per_frame x elapsed frames`. The threshold grows with time to cover the
+     accumulated error of the frame-by-frame camera estimate. If a candidate is not seen for longer
+     than `stale_s`, the reference is renewed. This flag is permanent: a ball that arrived by moving
+     and is now still (free kick, foul, corner, throw-in) is never suspicious.
+   - A candidate seen at least `min_obs` times that never moved while seen is NOT deleted but
+     marked `suspicious=True`. Nothing can be decided about a candidate seen less often (it could be
+     a one-frame detection of a ball in the air); it is not treated as suspicious. The decision is
+     retroactive: if the candidate moves later, its first frames are not suspicious either.
+   - If a moving candidate exists in the same frame, it is chosen.
+   - Suspicious detections have no owner and are not anchors in possession filling.
+   Matching: a candidate seen in at least 3 frames that has never moved matches only within a narrow
+   radius (static_px x 1.5); so a real ball passing over it cannot make the penalty spot "moving".
+   New and moving candidates use a wide radius (gate_px).
 
-2) Sahiplik boşluğu doldurma (10.12.2026)
-   Top bir oyuncunun yanında kaybolur ve `max_gap_s` içinde yine aynı oyuncunun
-   yanında çıkarsa, aradaki kareler `source="possession"` ile doldurulur. Konum:
-   oyuncunun ayak noktası (o karede takip yoksa doğrusal ara değer).
-   "Yanında": top-ayak mesafesi <= near_ratio x oyuncu kutu boyu.
+2) Possession gap filling
+   If the ball disappears next to a player and reappears next to the same player within `max_gap_s`,
+   the frames in between are filled with `source="possession"`. Position: the player's foot point
+   (linear interpolation if there is no track in that frame).
+   "Next to": ball-foot distance <= near_ratio x player box height.
 
-3) Histerezis (11.12.2026; ölçüm: docs/13)
-   Fine-tune modelde vuruş anındaki / ayağın altındaki top düşük güvenle (0,08-0,25) bulunuyor
-   ve 0,25 eşiğinde kayboluyor. Dedektör eşiği `weak_threshold`a indirilir; eşikten düşük
-   satırlar `weak=True` yazılır ve yalnız burada kullanılır: normal seçimde ve aday takibinde
-   görünmezler. Boş (ya da yalnız şüpheli adayı olan) karede zayıf aday, ZİNCİRLEME bir güvenilir
-   topa yakınsa kabul edilir ve `source="hysteresis"` yazılır: önceki güvenilir toptan ileri,
-   sonraki güvenilir toptan geri, en çok `hyst_max_run` kare ve `hyst_s` saniye. Yarıçap kare
-   aralığıyla büyür (`hyst_px` + `hyst_speed_px` x aralık). Sahiplik doldurması hysteresis
-   karelerini ezmez.
+3) Hysteresis
+   With the fine-tuned model the ball at the moment of a kick / under the foot is found with low
+   confidence (0.08-0.25) and disappears at the 0.25 threshold. The detector threshold is lowered to
+   `weak_threshold`; rows below the threshold are written with `weak=True` and used only here: they
+   are invisible to normal selection and candidate tracking. In an empty frame (or one with only a
+   suspicious candidate) a weak candidate is accepted if it is near a trusted ball IN A CHAIN, and
+   `source="hysteresis"` is written: forward from the previous trusted ball, backward from the next
+   trusted ball, for at most `hyst_max_run` frames and `hyst_s` seconds. The radius grows with the
+   frame gap (`hyst_px` + `hyst_speed_px` x gap). Possession filling does not overwrite hysteresis frames.
 
-4) Oyuncuya yakın sabit aday (11.12.2026; `unflag_near`): vuruş öncesi yerde duran top
-   sabit aday sayılıp gizleniyordu. Ayak-top mesafesi <= unflag_near x oyuncu boyu ise aday şüpheli
-   değildir. Ölçüm: docs/13.
+4) A static candidate near a player (`unflag_near`): a ball resting on the ground before a kick used
+   to be treated as a static candidate and hidden. If the foot-ball distance <= unflag_near x player
+   height the candidate is not suspicious.
 
-Pencere sınırı: pencere kendi başlangıcından önceki kayıtları görmez. Aday durumu ve
-son top tespiti (`ball_anchor`) sahiplik aralığının sonunda `ctx.state` ile sonraki
-pencereye taşınır. max_gap_s pencere örtüşmesinden küçük olmalı. Ölçüm: docs/09.
+Window boundary: a window does not see records before its own start. The candidate state and the
+last ball detection (`ball_anchor`) are carried to the next window through `ctx.state` at the end of the
+ownership range. max_gap_s must be smaller than the window overlap.
 """
 
 from __future__ import annotations
@@ -67,14 +67,14 @@ class BallPossessionStage:
                  hyst_speed_px: float = 25.0, hyst_max_run: int = 10,
                  hyst_backward: bool = True, unflag_near: float | None = None) -> None:
         if window_overlap_s is not None and max_gap_s >= window_overlap_s:
-            raise ValueError("ball.max_gap_s pencere örtüşmesinden (uzunluk - adım) küçük olmalı")
+            raise ValueError("ball.max_gap_s must be smaller than the window overlap (length - step)")
         self.max_gap_s = max_gap_s
         self.near_ratio = near_ratio
-        self.flag_static = flag_static  # False: kural kapalı, her aday hareketli sayılır
+        self.flag_static = flag_static  # False: rule off, every candidate counts as moving
         self.hysteresis = hysteresis
-        self.unflag_near = unflag_near  # None: kural kapalı
+        self.unflag_near = unflag_near  # None: rule off
         self.hyst_s, self.hyst_max_run, self.hyst_backward = hyst_s, hyst_max_run, hyst_backward
-        k = frame_height / 1080.0       # piksel eşikleri 1080p için verilir
+        k = frame_height / 1080.0       # pixel thresholds are given for 1080p
         self.hyst_px, self.hyst_speed = hyst_px * k, hyst_speed_px * k
         self.static_px = static_px * k
         self.gate_px = gate_px * k
@@ -91,12 +91,12 @@ class BallPossessionStage:
                        "hyst_speed_px": hyst_speed_px, "hyst_max_run": hyst_max_run,
                        "hyst_backward": hyst_backward, "unflag_near": unflag_near}
         self.filled = self.detected = self.gaps_filled = 0
-        self.suspicious = 0             # seçilen top şüpheli (yalnız sabit aday vardı)
-        self.preferred_moving = 0       # sabit aday da vardı ama hareketli seçildi
-        self.hysteresis_frames = 0      # zayıf adayla doldurulan kare
+        self.suspicious = 0             # the selected ball is suspicious (only a static candidate existed)
+        self.preferred_moving = 0       # a static candidate existed too, but the moving one was chosen
+        self.hysteresis_frames = 0      # frames filled with a weak candidate
         self._next_cand = 0
 
-    # -- yardımcılar ---------------------------------------------------------
+    # -- helpers -------------------------------------------------------------
     def _owner(self, x: float, y: float, players: list[dict]) -> int:
         best, best_d = -1, math.inf
         for p in players:
@@ -106,8 +106,8 @@ class BallPossessionStage:
         return best
 
     def _near_player(self, r: dict, players: list[dict]) -> bool:
-        """Sabit aday oyuncunun ayağındaysa (ayak-top mesafesi <= unflag_near x kutu boyu) şüpheli sayılmaz:
-        topun vuruştan önce yerde durması (kaleci vuruşu, taç, serbest vuruş) penaltı noktasından ayrılır."""
+        """A static candidate at a player's foot (foot-ball distance <= unflag_near x box height) is not suspicious:
+        a ball resting on the ground before a kick (goal kick, throw-in, free kick) is distinguished from the penalty spot."""
         if self.unflag_near is None:
             return False
         x, y = (r["x1"] + r["x2"]) / 2, (r["y1"] + r["y2"]) / 2
@@ -115,7 +115,7 @@ class BallPossessionStage:
                    for p in players)
 
     def _track_candidates(self, frames, balls, cams, bad, start_state, commit_end):
-        """Her top tespitine aday kimliği verir. (tespit->aday, aday->hareketli mi, taşınacak durum)."""
+        """Give every ball detection a candidate ID. Returns (detection->candidate, candidate->moved?, state to carry)."""
         active = copy.deepcopy(start_state or [])
         assign: dict[tuple[int, int], int] = {}
         moved: dict[int, bool] = {c["id"]: c["moved"] for c in active}
@@ -125,10 +125,10 @@ class BallPossessionStage:
             if t >= commit_end and carry is None:
                 carry = copy.deepcopy(active)
             if f in bad:
-                active = []             # atılan kare: adaylar sıfırlanır, tespitleri kullanılmaz
+                active = []             # dropped frame: candidates are reset, its detections are not used
                 continue
             if cams.get(f, {}).get("reset"):
-                active = []             # kamera kesmesi / ilk kare: eski adaylar geçersiz
+                active = []             # camera cut / first frame: the old candidates are invalid
             m = cams.get(f, {}).get("m", IDENTITY)
             for c in active:
                 c["x"], c["y"] = apply(m, c["x"], c["y"])
@@ -139,9 +139,9 @@ class BallPossessionStage:
                 x, y = (r["x1"] + r["x2"]) / 2, (r["y1"] + r["y2"]) / 2
                 for i, c in enumerate(active):
                     d = math.hypot(c["x"] - x, c["y"] - y)
-                    # Yerleşik sabit aday (>= 3 kare görülmüş, hiç kımıldamamış) dar yarıçapta
-                    # eşleşir: üstünden geçen gerçek top onu "hareketli" yapamaz. Yeni aday ve
-                    # hareketli aday geniş yarıçapta (hızlı top kareler arası 20+ px atlar).
+                    # A settled static candidate (seen in >= 3 frames, never moved) matches within a narrow
+                    # radius: a real ball passing over it cannot make it "moving". New and
+                    # moving candidates use a wide radius (a fast ball jumps 20+ px between frames).
                     settled = not c["moved"] and c["n"] >= 3
                     tight = 1.5 * self.static_px + self.drift * (f - c["last"])
                     if d <= (tight if settled else self.gate_px):
@@ -155,12 +155,12 @@ class BallPossessionStage:
                 c["x"], c["y"], c["last"] = x, y, f
                 c["n"] += 1
                 if f - c["last_seen"] > self.stale:
-                    # Aday uzun süre görünmedi: kamera telafisinin birikimli hatası gerçek
-                    # hareketten ayırt edilemez. Karar verme, referansı yenile.
+                    # The candidate has not been seen for a long time: the accumulated error of the camera
+                    # compensation cannot be told apart from real motion. Make no decision, renew the reference.
                     c["ox"], c["oy"], c["of"] = x, y, f
                 elif math.hypot(x - c["ox"], y - c["oy"]) > self.static_px + self.drift * (f - c["of"]):
-                    # Eşik zamanla büyür: kamera telafisi kare başına ~drift px kayabilir.
-                    # Yavaş sürülen gerçek top (>= ~1 px/kare) birkaç düzine karede eşiği geçer.
+                    # The threshold grows with time: the camera compensation can drift ~drift px per frame.
+                    # A slowly dribbled real ball (>= ~1 px/frame) passes the threshold within a few dozen frames.
                     c["moved"] = True
                 c["last_seen"] = f
                 moved[c["id"]] = moved.get(c["id"], False) or c["moved"]
@@ -179,12 +179,12 @@ class BallPossessionStage:
                 assign[(f, j)] = c["id"]
             active = [c for c in active
                       if f - c["last"] <= (self.keep_moving if c["moved"] else self.keep_static)]
-        # Az görülen aday (< min_obs) hakkında hareket kararı verilemez: şüpheli sayılmaz.
+        # No movement decision can be made about a rarely seen candidate (< min_obs): it is not suspicious.
         static = {cid: (not mv) and seen.get(cid, 0) >= self.min_obs for cid, mv in moved.items()}
         return assign, {cid: not st for cid, st in static.items()}, carry if carry is not None else active
 
     def _hysteresis(self, frames, rows, weak, bad, players, anchor, tw) -> None:
-        """Zayıf adayları ileri ve geri zincirle kabul eder (rows yerinde güncellenir)."""
+        """Accept weak candidates by chaining forward and backward (rows is updated in place)."""
         def trusted(r):
             return r is not None and not r["suspicious"] and r["source"] in ("detected", "hysteresis")
 
@@ -221,7 +221,7 @@ class BallPossessionStage:
                     if cur is not None and trusted(cur):
                         ref = cur
                     continue
-                if trusted(cur):                      # önceki geçişte doldurulmuş
+                if trusted(cur):                      # filled in the previous pass
                     ref, run = cur, run + 1
                     continue
                 r = pick(f, ref)
@@ -248,14 +248,14 @@ class BallPossessionStage:
             frames, balls, cams, bad, ctx.state.get("ball_candidates"), tw.window.commit_end)
         ctx.state["ball_candidates"] = carry
 
-        # 1) Her karede tek top: hareketli adaylar önce; önceki topa en yakın, yoksa en güvenli.
+        # 1) One ball per frame: moving candidates first; the one nearest the previous ball, else the most confident.
         rows: dict[int, dict] = {}
         anchor = ctx.state.get("ball_anchor")
         if anchor and anchor["t"] >= tw.window.start:
             anchor = None
         if anchor:
-            # Önceki pencere adayı "kımıldamadı" sanmış olabilir; aday bu pencerede hareket
-            # ettiyse çapa artık güvenilir. (Önceki pencerenin yazdığı satırlar değişmez.)
+            # The previous window may have thought the candidate "did not move"; if it moved in this
+            # window the anchor is now trustworthy. (Rows written by the previous window do not change.)
             susp = self.flag_static and not moved.get(anchor["candidate"], False)
             anchor = {**anchor, "suspicious": susp, "owner": -1 if susp else anchor["owner_raw"]}
         last = anchor if anchor and not anchor["suspicious"] else None
@@ -289,11 +289,11 @@ class BallPossessionStage:
             if not susp:
                 last = row
 
-        # 1b) Histerezis: boş / yalnız şüpheli karelerde zayıf adaylar (zincirleme güvenilir topa yakınsa).
+        # 1b) Hysteresis: weak candidates in empty / suspicious-only frames (if near a trusted ball in a chain).
         if self.hysteresis and weak:
             self._hysteresis(frames, rows, weak, bad, players, anchor, tw)
 
-        # 2) Sahiplik boşluklarını doldur (şüpheli tespitler çapa olmaz).
+        # 2) Fill possession gaps (suspicious detections are not anchors).
         anchors = ([anchor] if anchor and not anchor["suspicious"] else []) + [
             rows[f] for f in sorted(rows) if rows[f]["source"] == "detected" and not rows[f]["suspicious"]]
         for a, b in zip(anchors, anchors[1:]):
@@ -312,7 +312,7 @@ class BallPossessionStage:
                 p = next((p for p in players.get(f, []) if p["track_id"] == a["owner"]), None)
                 x, y = (p["foot_x"], p["foot_y"]) if p else (a["x"] + k * (b["x"] - a["x"]),
                                                              a["y"] + k * (b["y"] - a["y"]))
-                # Doldurulan kare şüpheli bir tespitin (penaltı noktası) yerini alır.
+                # A filled frame replaces a suspicious detection (the penalty spot).
                 rows[f] = {"t": t, "frame": f, "x": x, "y": y, "conf": 0.0, "source": "possession",
                            "suspicious": False, "owner": a["owner"], "owner_raw": a["owner"],
                            "candidate": -1}
@@ -334,8 +334,8 @@ class BallPossessionStage:
         self.preferred_moving += stats["preferred_moving"]
         self.hysteresis_frames += sum(1 for r in out if r["source"] == "hysteresis" and tw.window.owns(r["t"]))
 
-        # 3) Sonraki pencereye taşınacak çapa: sahiplik aralığındaki son gerçek tespit
-        #    (şüpheli olsa bile; sonraki pencere adayın durumunu yeniden değerlendirir).
+        # 3) Anchor to carry to the next window: the last real detection in the ownership range
+        #    (even if suspicious; the next window re-evaluates the candidate's state).
         owned = [r for r in out if r["source"] == "detected" and r["t"] < tw.window.commit_end]
         ctx.state["ball_anchor"] = owned[-1] if owned else anchor
         return {"ball": out}
@@ -343,8 +343,8 @@ class BallPossessionStage:
     def summary(self, frames: int) -> dict[str, Any]:
         return {
             "params": self.params,
-            "detected_frames": self.detected,          # güvenilir (hareketli aday) tespit
-            "suspicious_frames": self.suspicious,      # yalnız sabit aday vardı, işaretlendi
+            "detected_frames": self.detected,          # trusted (moving candidate) detection
+            "suspicious_frames": self.suspicious,      # only a static candidate existed, flagged
             "filled_frames": self.filled,
             "hysteresis_frames": self.hysteresis_frames,
             "gaps_filled": self.gaps_filled,

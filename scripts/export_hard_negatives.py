@@ -1,13 +1,13 @@
-"""Fine-tune için "top değil" (hard negative) aday karelerini dışa aktarır (yalnız Ar-Ge, docs/10).
+"""Export "not a ball" (hard negative) candidate frames for fine-tuning (R&D only).
 
-Bir koşunun `ball` tablosunda şüpheli işaretlenen (sabit aday: büyük olasılıkla penaltı noktası)
-karelerden ve `detections` tablosundaki top adaylarından, orijinal çözünürlükte kare + COCO
-biçiminde ön-etiket yazar. Ön-etiketlerin hepsi "ball_candidate" sınıfındadır: CVAT'ta gözden
-geçirilip gerçek top olanlar `ball` yapılır, geri kalan kutular SİLİNİR (etiketsiz kalan
-penaltı noktası = hard negative). Yayın görüntüsü: üründe/public ağırlıkta kullanılmaz.
+From the frames flagged suspicious in a run's `ball` table (a static candidate: most likely the penalty
+spot) and the ball candidates in the `detections` table, writes frames at original resolution + pre-labels
+in COCO format. All pre-labels are of class "ball_candidate": in CVAT they are reviewed, the ones that are
+a real ball are changed to `ball`, and the remaining boxes are DELETED (a penalty spot left unlabelled =
+hard negative). Broadcast footage: not to be used in a product / public weights.
 
-Kullanım:
-    python scripts/export_hard_negatives.py runs/<koşu> --out data/hard_negatives/<ad> [--every 10]
+Usage:
+    python scripts/export_hard_negatives.py runs/<run> --out data/hard_negatives/<name> [--every 10]
 """
 import argparse
 import glob
@@ -21,7 +21,7 @@ import pyarrow.parquet as pq
 p = argparse.ArgumentParser()
 p.add_argument("run", type=Path)
 p.add_argument("--out", type=Path, required=True)
-p.add_argument("--every", type=int, default=10, help="şüpheli bölümlerde her n karede bir")
+p.add_argument("--every", type=int, default=10, help="every n frames in suspicious stretches")
 a = p.parse_args()
 
 r = json.loads((a.run / "report.json").read_text())
@@ -39,7 +39,7 @@ coco = {"images": [], "annotations": [], "categories": [{"id": 1, "name": "ball_
 start = (r.get("clip") or {}).get("start_s") or 0.0
 with av.open(r["video"]) as c:
     for i, fr in enumerate(c.decode(video=0)):
-        # Koşu --start ile başladıysa kare indeksi kaydırılır (yaklaşık; sabit fps varsayımı).
+        # If the run started with --start the frame index is shifted (approximate; assumes a constant fps).
         f = i - int(round(start * r["source"]["fps"]))
         if f in pick:
             name = f"{Path(r['video']).stem}_{f:06d}.jpg"
@@ -53,4 +53,4 @@ with av.open(r["video"]) as c:
         if f > max(pick, default=-1):
             break
 (a.out / "annotations.coco.json").write_text(json.dumps(coco))
-print(f"{len(coco['images'])} kare, {len(coco['annotations'])} aday kutu -> {a.out}")
+print(f"{len(coco['images'])} frames, {len(coco['annotations'])} candidate boxes -> {a.out}")

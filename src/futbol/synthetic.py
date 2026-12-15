@@ -1,8 +1,8 @@
-"""Test ve ölçüm için sentetik video üretimi.
+"""Synthetic video generation for tests and measurements.
 
-Gerçek klip olmadan hattı uçtan uca denemeye yarar: yeşil zemin üzerinde
-hareket eden bir "top" ve birkaç "oyuncu" çizer. Gerçek değerler bilindiği
-için ileride kalibrasyon/takip testlerinde de kullanılabilir (docs/02, madde 8).
+Lets you try the pipeline end to end without a real clip: draws a moving "ball" and a few
+"players" on a green background. The ground truth is known, so it can also serve calibration
+and tracking tests later.
 """
 
 from __future__ import annotations

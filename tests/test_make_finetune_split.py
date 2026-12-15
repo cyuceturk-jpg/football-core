@@ -1,4 +1,4 @@
-"""scripts/make_finetune_split.py: test klibiyle aynı maçtan videolar eğitim kopyasına girmemeli."""
+"""scripts/make_finetune_split.py: videos from the same match as the test clip must not enter the training copy."""
 import importlib.util
 import json
 from pathlib import Path

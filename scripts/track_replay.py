@@ -1,9 +1,9 @@
-"""Takip aşamasını kayıtlı bir koşunun tespitleri üzerinde yeniden çalıştırır (model yok).
+"""Re-run the tracking stage on the detections of a saved run (no model).
 
-Takipçi eşiklerini önce/sonra ölçmek için. Kullanım:
-    python scripts/track_replay.py runs/<koşu> [--high-conf 0.3] [--activation 0.3] [--dump iz.json]
-Çıktı: iz sayısı, kare başına ortalama iz, kısa (< 1 sn) iz sayısı, en az bir izin kapsadığı
-saha içi kişi tespiti oranı.
+For measuring the tracker thresholds before/after. Usage:
+    python scripts/track_replay.py runs/<run> [--high-conf 0.3] [--activation 0.3] [--dump tracks.json]
+Output: number of tracks, mean tracks per frame, number of short (< 1 s) tracks, and the fraction of
+on-pitch person detections covered by at least one track.
 """
 import argparse
 import glob
@@ -22,7 +22,7 @@ p = argparse.ArgumentParser()
 p.add_argument("run")
 p.add_argument("--high-conf", type=float, default=0.5)
 p.add_argument("--activation", type=float, default=0.5)
-p.add_argument("--dump", help="iz satırlarını bu JSON dosyasına yaz")
+p.add_argument("--dump", help="write the track rows to this JSON file")
 a = p.parse_args()
 
 
@@ -60,9 +60,9 @@ with VideoFileSource(r["video"], work_width=r["config"]["source"]["work_width"],
 length = defaultdict(int)
 for row in rows:
     length[row["track_id"]] += 1
-print(json.dumps({"high_conf": a.high_conf, "activation": a.activation, "iz": len(length),
-                  "kisa_iz_1sn_alti": sum(n < fps for n in length.values()),
-                  "kare_basina_iz": round(len(rows) / n_frames, 2),
-                  "kapsanan_tespit": round(len(rows) / max(1, n_det), 3)}, ensure_ascii=False))
+print(json.dumps({"high_conf": a.high_conf, "activation": a.activation, "tracks": len(length),
+                  "short_tracks_under_1s": sum(n < fps for n in length.values()),
+                  "tracks_per_frame": round(len(rows) / n_frames, 2),
+                  "covered_detections": round(len(rows) / max(1, n_det), 3)}, ensure_ascii=False))
 if a.dump:
     json.dump(rows, open(a.dump, "w"))

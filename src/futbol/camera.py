@@ -1,18 +1,18 @@
-"""Kamera hareketi: ardışık kareler arası 2B afin dönüşüm (kaydırma, dönme, ölçek).
+"""Camera motion: a 2D affine transform between consecutive frames (shift, rotation, scale).
 
-Topu takip eden / pan-tilt-zoom yapan kamerada sahaya göre sabit bir nokta
-(penaltı noktası, saha çizgisi) görüntüde kayar. Sabit mi hareketli mi diye
-karar vermek için bu kayma telafi edilmelidir.
+With a camera that follows the ball or pans/tilts/zooms, a point fixed on the pitch
+(penalty spot, pitch line) moves in the image. To decide whether a point is static or
+moving, this shift has to be compensated.
 
-Yöntem: küçültülmüş gri karede köşe noktaları (goodFeaturesToTrack), Lucas-Kanade
-optik akışı ile bir sonraki karede bulunur, RANSAC ile kısmi afin (4 serbestlik)
-uydurulur. Hareket eden oyuncular aykırı değer olarak elenir. Lisans: OpenCV Apache-2.0.
+Method: corner points on a downscaled grey frame (goodFeaturesToTrack) are found in the
+next frame with Lucas-Kanade optical flow, then a partial affine (4 degrees of freedom) is
+fitted with RANSAC. Moving players are rejected as outliers. Licence: OpenCV Apache-2.0.
 
-Bu tam bir kalibrasyon değil (perspektif yok); kısa aralıkta "bu nokta sahaya göre
-yerinde mi" sorusu için yeterli. Homografi (docs/08 madde 4) gelince onun yerine
-saha koordinatı kullanılabilir.
+This is not a full calibration (no perspective); it is enough for the short-range question
+"is this point still in place relative to the pitch". Once a homography exists, pitch
+coordinates can replace it.
 
-`affine` satırı: önceki karenin ORİJİNAL pikselini bu karenin orijinal pikseline taşır:
+The `camera` row maps the ORIGINAL pixel of the previous frame to the original pixel of this frame:
     [x', y'] = [[a, b, tx], [c, d, ty]] @ [x, y, 1]
 """
 
@@ -33,7 +33,7 @@ def apply(m: tuple[float, ...], x: float, y: float) -> tuple[float, float]:
 
 
 def compose(m2: tuple[float, ...], m1: tuple[float, ...]) -> tuple[float, ...]:
-    """Önce m1 sonra m2."""
+    """Apply m1 first, then m2."""
     A1 = np.array([[m1[0], m1[1], m1[2]], [m1[3], m1[4], m1[5]], [0, 0, 1]])
     A2 = np.array([[m2[0], m2[1], m2[2]], [m2[3], m2[4], m2[5]], [0, 0, 1]])
     r = A2 @ A1
@@ -44,16 +44,16 @@ class CameraMotionStage:
     name = "camera"
 
     def __init__(self, scale: tuple[float, float], width: int = 960, max_corners: int = 300) -> None:
-        # width: tahmin genişliği. Ölçüm (docs/09): 24 karelik ufukta artık hata p90
-        # 640 px: 9,4 px, 960 px: 6,2 px, 1280 px: 5,0 px (maliyet ~2x). 960 seçildi.
+        # width: estimation width. Measured: residual error p90 over a 24-frame horizon is
+        # 9.4 px at 640 px, 6.2 px at 960 px, 5.0 px at 1280 px (cost ~2x). 960 was chosen.
         import cv2
 
         self._cv2 = cv2
-        self.sx, self.sy = scale        # çalışma -> orijinal piksel
+        self.sx, self.sy = scale        # working -> original pixel
         self.width = width
         self.max_corners = max_corners
         self._prev = None
-        self._k = 1.0                   # küçültülmüş -> çalışma pikseli
+        self._k = 1.0                   # downscaled -> working pixel
         self.failures = 0
 
     def _estimate(self, gray: np.ndarray) -> tuple[tuple[float, ...], float]:
@@ -86,7 +86,7 @@ class CameraMotionStage:
             ms, inl = self._estimate(gray)
             if inl == 0.0:
                 self.failures += 1
-            # Küçük kare -> orijinal piksel: S @ M @ S^-1, S = diag(k*sx, k*sy)
+            # Small frame -> original pixel: S @ M @ S^-1, S = diag(k*sx, k*sy)
             kx, ky = self._k * self.sx, self._k * self.sy
             a, b, tx, c, d, ty = ms
             m = (a, b * kx / ky, tx * kx, c * ky / kx, d, ty * ky)

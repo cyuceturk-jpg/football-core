@@ -1,4 +1,4 @@
-"""scripts/homography_check.py: kontrol çizimi ve orta yuvarlak uç noktası hesabı."""
+"""scripts/homography_check.py: check drawing and the centre-circle end point calculation."""
 import importlib.util
 from pathlib import Path
 
@@ -11,7 +11,7 @@ _spec = importlib.util.spec_from_file_location(
 hc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(hc)
 
-# Perspektifli sentetik kamera: saha metre -> piksel
+# Synthetic camera with perspective: pitch metres -> pixels
 H = np.array([[14.0, -3.0, 300.0], [0.2, 6.0, 250.0], [0.0, 0.004, 1.0]])
 
 
@@ -34,7 +34,7 @@ def test_refine_circle_extremes_recovers_tangent_points():
     for i, side in ((5, "L"), (6, "R")):
         got = project(H, np.array([out[i]["pitch"]], float))[0]
         assert np.linalg.norm(got - _circle_extreme(side)) < 1.0
-    assert pts[5]["pitch"] == [43.35, 34.0]          # girdi değişmedi
+    assert pts[5]["pitch"] == [43.35, 34.0]          # the input did not change
 
 
 def test_draw_reports_small_error_for_exact_points():

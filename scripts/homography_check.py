@@ -1,20 +1,20 @@
-"""Homografi noktalarını gözle kontrol etmek için kare çizer.
+"""Draw a frame to check the homography points by eye.
 
-Çıktı: klibin noktaların ait olduğu karesi + 100 px'lik ızgara (koordinat etiketli) + girilen
-noktalar (numaralı, sarı) + bu noktalardan hesaplanan saha çizgileri (camgöbeği) + her noktanın
-yeniden izdüşüm hatası. Çizgiler gerçek saha çizgilerinin üstüne oturuyorsa noktalar doğru.
+Output: the clip frame the points belong to + a 100 px grid (with coordinate labels) + the entered
+points (numbered, yellow) + the pitch lines computed from these points (cyan) + the
+reprojection error of each point. If the lines sit on the real pitch lines, the points are right.
 
-Orta yuvarlağın görüntüde en sol/sağ noktası perspektif yüzünden sahada tam (52.5±9.15, 34) değildir.
-`--extremes 4L,5R` bu noktaların (1'den sayılır) saha koordinatını homografiyle yinelemeli hesaplar ve
-yazdırır; çıkan değer YAML'a elle girilir.
+Because of perspective, the leftmost/rightmost point of the centre circle in the image is not exactly (52.5±9.15, 34) on the pitch.
+`--extremes 4L,5R` iteratively computes the pitch coordinates of these points (counted from 1) with the
+homography and prints them; the resulting value is entered into the YAML by hand.
 
-Kullanım:
-    python scripts/homography_check.py data/clips/<klip>.mp4 configs/homography/<klip>.yaml \
-        --out runs/_homografi/<klip>.png [--extremes 4L,5R] [--frame 250 [--run runs/<koşu> [--tiles x.png]]]
+Usage:
+    python scripts/homography_check.py data/clips/<clip>.mp4 configs/homography/<clip>.yaml \
+        --out runs/_homography/<clip>.png [--extremes 4L,5R] [--frame 250 [--run runs/<run> [--tiles x.png]]]
 
-Anahtar kare girme akışı: (1) --frame F --run R --tiles t.png ile taşınmış H'nin çizgileri ve noktaların
-çevresinden kırpıntılar; (2) kırpıntılardan gerçek konumları oku, YAML'da keyframes: altına yaz;
-(3) --frame F ile kontrol et (hata birkaç px, çizgiler oturmalı); (4) futbol-radar.
+Keyframe entry workflow: (1) with --frame F --run R --tiles t.png, the lines of the propagated H and crops
+around the points; (2) read the true positions from the crops and write them under keyframes: in the YAML;
+(3) check with --frame F (the error is a few px, the lines should fit); (4) futbol-radar.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from futbol.radar import homography_from_points, pitch_lines, project
 
 
 def draw(frame: np.ndarray, cfg: dict, grid: int = 100, H: np.ndarray | None = None) -> tuple[np.ndarray, list[float]]:
-    """cfg["points"] boşsa ve H verilmişse yalnızca H ile çizgiler çizilir (koşudaki taşınmış H)."""
+    """If cfg["points"] is empty and H is given, only the lines from H are drawn (the propagated H of the run)."""
     img = frame.copy()
     h, w = img.shape[:2]
     for x in range(0, w, grid):
@@ -45,7 +45,7 @@ def draw(frame: np.ndarray, cfg: dict, grid: int = 100, H: np.ndarray | None = N
     if H is None:
         return img, []
     for line in pitch_lines(cfg.get("pitch_length", 105.0), cfg.get("pitch_width", 68.0)):
-        # Çizgiyi sık örnekle: perspektifte düz kalır ama kamera arkasına düşen parçaları ele
+        # Sample the line densely: it stays straight under perspective, but drop the parts that fall behind the camera
         dense = np.concatenate([np.linspace(a, b, 40) for a, b in zip(line[:-1], line[1:])])
         p = np.c_[dense, np.ones(len(dense))] @ H.T
         ok = p[:, 2] > 0
@@ -69,9 +69,9 @@ def draw(frame: np.ndarray, cfg: dict, grid: int = 100, H: np.ndarray | None = N
 
 def refine_circle_extremes(points: list[dict], which: list[tuple[int, str]], iters: int = 10,
                            center=(52.5, 34.0), radius: float = 9.15) -> list[dict]:
-    """Orta yuvarlağın görüntüde en sol ("L") / en sağ ("R") noktası olarak girilen noktaların saha
-    koordinatını, homografi ile o uca düşen yuvarlak noktasına yinelemeli olarak eşitler.
-    which: (0'dan sıra, "L"|"R"). Girdiyi değiştirmez, yeni liste döner."""
+    """Iteratively set the pitch coordinate of the points entered as the leftmost ("L") / rightmost ("R") point of
+    the centre circle in the image to the circle point that falls at that end under the homography.
+    which: (index from 0, "L"|"R"). Does not modify the input, returns a new list."""
     pts = [dict(p) for p in points]
     a = np.linspace(0, 2 * np.pi, 3600, endpoint=False)
     circ = np.c_[center[0] + radius * np.cos(a), center[1] + radius * np.sin(a)]
@@ -83,7 +83,7 @@ def refine_circle_extremes(points: list[dict], which: list[tuple[int, str]], ite
     return pts
 
 
-# Kırpıntı yardımcısı için bilinen saha noktaları (metre)
+# Known pitch points for the crop helper (metres)
 LANDMARKS = {
     "orta_uzak": (52.5, 0), "orta_yakin": (52.5, 68), "orta_nokta": (52.5, 34),
     "orta_yuv_ust": (52.5, 24.85), "orta_yuv_alt": (52.5, 43.15),
@@ -96,9 +96,9 @@ LANDMARKS = {
 
 
 def landmark_tiles(frame: np.ndarray, H: np.ndarray, r: int = 50, s: int = 4) -> tuple[np.ndarray | None, dict]:
-    """Anahtar kare girerken yardımcı: H'nin (ör. koşudaki taşınmış H) tahmin ettiği yerin çevresinden
-    her bilinen saha noktası için 4x büyütülmüş, 10 px ızgaralı (50 px kırmızı) kırpıntı. Gerçek konum
-    kırpıntıdan okunur: orijinal piksel = kırpıntı başlangıcı + yerel piksel / s."""
+    """Helper for entering keyframes: for every known pitch point, a 4x magnified crop with a 10 px grid (50 px red)
+    around the place predicted by H (e.g. the propagated H of the run). The true position is read
+    from the crop: original pixel = crop origin + local pixel / s."""
     h, w = frame.shape[:2]
     tiles, where = [], {}
     for name, p in LANDMARKS.items():
@@ -131,12 +131,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("points", type=Path)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--frame", type=int, default=None,
-                   help="çizilecek kare; YAML'da o karenin noktaları (keyframes) yoksa yalnızca ızgara")
+                   help="frame to draw; if the YAML has no points for that frame (keyframes), only the grid")
     p.add_argument("--run", type=Path, default=None,
-                   help="koşu klasörü: --frame için koşunun homography tablosundaki taşınmış H'yi de çizer")
+                   help="run folder: for --frame also draws the propagated H from the run's homography table")
     p.add_argument("--tiles", type=Path, default=None,
-                   help="bilinen saha noktalarının çevresinden büyütülmüş kırpıntılar (--run ile)")
-    p.add_argument("--extremes", default="", help="yuvarlak uç noktaları, örn. 4L,5R (1'den sayılır)")
+                   help="magnified crops around the known pitch points (with --run)")
+    p.add_argument("--extremes", default="", help="circle extreme points, e.g. 4L,5R (counted from 1)")
     a = p.parse_args(argv)
     cfg = yaml.safe_load(a.points.read_text())
     frame_no = int(cfg.get("frame", 0)) if a.frame is None else a.frame
@@ -155,23 +155,23 @@ def main(argv: list[str] | None = None) -> None:
     cap.set(cv2.CAP_PROP_POS_FRAMES, frame_no)
     ok, frame = cap.read()
     if not ok:
-        raise SystemExit("kare okunamadı")
+        raise SystemExit("could not read the frame")
     img, errs = draw(frame, cfg, H=H)
     if a.tiles is not None and H is not None:
         t, where = landmark_tiles(frame, H)
         if t is not None:
             a.tiles.parent.mkdir(parents=True, exist_ok=True)
             cv2.imwrite(str(a.tiles), t)
-            print("kırpıntı başlangıçları:", where)
+            print("crop origins:", where)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(a.out), img)
     for i, (pt, e) in enumerate(zip(cfg["points"], errs), 1):
-        print(f"{i}: image={pt['image']} pitch={pt['pitch']} hata={e:.1f}px  {pt.get('note', '')}")
+        print(f"{i}: image={pt['image']} pitch={pt['pitch']} error={e:.1f}px  {pt.get('note', '')}")
     print(a.out)
     if a.extremes:
         which = [(int(t[:-1]) - 1, t[-1].upper()) for t in a.extremes.split(",")]
         for i, _ in which:
-            print(f"hesaplı saha koord. {i + 1}: {refine_circle_extremes(cfg['points'], which)[i]['pitch']}")
+            print(f"computed pitch coord. {i + 1}: {refine_circle_extremes(cfg['points'], which)[i]['pitch']}")
 
 
 if __name__ == "__main__":

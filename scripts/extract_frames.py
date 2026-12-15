@@ -1,8 +1,8 @@
-"""Videodan belirli kareleri JPEG olarak çıkarır (ffmpeg gerektirmez; PyAV + OpenCV).
+"""Extract given frames from a video as JPEG (no ffmpeg needed; PyAV + OpenCV).
 
-Kullanım:
-    python scripts/extract_frames.py runs/<koşu>/preview.mp4 100 400 650 --out /tmp/kareler
-    python scripts/extract_frames.py data/clips/klip.mp4 0 --out /tmp/k --prefix ham
+Usage:
+    python scripts/extract_frames.py runs/<run>/preview.mp4 100 400 650 --out /tmp/frames
+    python scripts/extract_frames.py data/clips/clip.mp4 0 --out /tmp/f --prefix raw
 """
 import argparse
 from pathlib import Path

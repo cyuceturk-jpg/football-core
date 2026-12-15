@@ -1,3 +1,3 @@
-"""Tek kameradan futbol verisi çıkaran akış işleme hattı."""
+"""Streaming pipeline that extracts football data from a single camera."""
 
 __version__ = "0.0.1"

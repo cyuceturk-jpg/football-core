@@ -1,23 +1,24 @@
-"""Radar (saha metre) üzerinden iz başına YAKLAŞIK koşu mesafesi, hız ve ısı haritası.
+"""APPROXIMATE running distance, speed and heat map per track from the radar (pitch metres).
 
-UYARI: Homografi şu an elle, tahmini noktalardan ve birikimli kamera dönüşümünden geliyor
-(radar.py); metre değerleri YAKLAŞIKTIR, raporlarda ve görsellerde böyle etiketlenir.
-Ayrıca "iz" bir oyuncu değildir: takip kopunca aynı oyuncu yeni bir ID alır (kimlik eşleştirmesi
-yok). Oyuncu başına toplam için iz -> oyuncu eşleştirmesi gerekir (sonraki iş).
+WARNING: the homography currently comes from hand-set, estimated points and a cumulative camera
+transform (radar.py); metre values are APPROXIMATE and are labelled as such in reports and images.
+Also, a "track" is not a player: when tracking breaks, the same player gets a new ID (there is no
+identity matching). Per-player totals need a track -> player matching (future work).
 
-Mesafe yöntemi:
-  1. Ayak noktası izdüşümü kare kare titrer (kutu alt kenarı 1-2 px oynar; uzak kenarda 1 px
-     ~0,3-0,5 m). Ham adımların toplamı mesafeyi şişirir. Konum önce medyan (5 kare), sonra
-     `smooth_s` (varsayılan 1,0 sn) merkezli hareketli ortalama ile yumuşatılır.
-  2. Adım hızı `max_speed` (12 m/s, insan üst sınırının biraz üstü) üstündeyse adım sayılmaz
-     (homografi sıçraması ya da kimlik değişimi).
-  3. İzdeki boşluk (iz kayboldu, sonra aynı ID ile döndü) 0,5 sn'den uzunsa arası sayılmaz.
+Distance method:
+  1. The projected foot point jitters from frame to frame (the bottom edge of the box moves 1-2 px;
+     on the far side 1 px is ~0.3-0.5 m). Summing raw steps inflates the distance. The position is
+     smoothed first with a median (5 frames), then with a centred moving average of `smooth_s`
+     (default 1.0 s).
+  2. A step whose speed exceeds `max_speed` (12 m/s, a little above the human limit) is not counted
+     (homography jump or identity switch).
+  3. A gap within a track (track lost, then returned with the same ID) longer than 0.5 s is not counted.
 
-Isı haritası: 1 m'lik hücrelerde süre (sn), Gauss yumuşatma (sigma 1,5 m). Takım ısı haritası
-kare başına takım (team_frames) ile toplanır.
+Heat map: time (s) in 1 m cells, Gaussian smoothing (sigma 1.5 m). The team heat map is summed
+using the per-frame team (team_frames).
 
-Kullanım:
-    futbol-stats runs/<koşu>            # player_stats.csv, heatmap_takim.png, heatmap_izler.png
+Usage:
+    futbol-stats runs/<run>            # player_stats.csv, heatmap_teams.png, heatmap_tracks.png
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from futbol.radar import L, W, pitch_lines
 
 
 def smooth_track(t: np.ndarray, xy: np.ndarray, fps: float, smooth_s: float = 1.0) -> np.ndarray:
-    """Medyan (5 kare) + merkezli hareketli ortalama. Kenarlarda pencere daralır."""
+    """Median (5 frames) + centred moving average. The window narrows at the edges."""
     from scipy.ndimage import median_filter
 
     n = len(xy)
@@ -57,10 +58,10 @@ def smooth_track(t: np.ndarray, xy: np.ndarray, fps: float, smooth_s: float = 1.
 
 def track_distance(t: np.ndarray, xy: np.ndarray, fps: float, smooth_s: float = 1.0,
                    max_speed: float = 12.0, max_gap_s: float = 0.5) -> dict[str, float]:
-    """Bir izin yaklaşık mesafesi (m), süresi (sn) ve en yüksek yumuşatılmış hızı (m/s)."""
+    """Approximate distance (m), duration (s) and highest smoothed speed (m/s) of one track."""
     o = np.argsort(t)
     t, xy = t[o], xy[o]
-    # Boşluklarda izi parçalara böl; her parça ayrı yumuşatılır.
+    # Split the track at gaps; each part is smoothed separately.
     breaks = np.where(np.diff(t) > max_gap_s)[0] + 1
     dist = dur = vmax = 0.0
     for seg_t, seg_xy in zip(np.split(t, breaks), np.split(xy, breaks)):
@@ -79,7 +80,7 @@ def track_distance(t: np.ndarray, xy: np.ndarray, fps: float, smooth_s: float = 
 
 
 def heatmap(xy: np.ndarray, weight: float, bins: float = 1.0, sigma_m: float = 1.5) -> np.ndarray:
-    """Saha üzerinde süre ısı haritası (W/bins x L/bins), sn."""
+    """Time heat map over the pitch (W/bins x L/bins), seconds."""
     from scipy.ndimage import gaussian_filter
 
     h, _, _ = np.histogram2d(xy[:, 1], xy[:, 0], bins=[int(W / bins), int(L / bins)],
@@ -88,7 +89,7 @@ def heatmap(xy: np.ndarray, weight: float, bins: float = 1.0, sigma_m: float = 1
 
 
 def _draw_heat(cv2, h: np.ndarray, title: str, px_per_m: int = 6) -> np.ndarray:
-    """Isı haritasını saha çizgileriyle birlikte BGR görüntüye çevirir."""
+    """Render the heat map with the pitch lines as a BGR image."""
     img = cv2.resize((255 * h / max(h.max(), 1e-9)).astype(np.uint8), (int(L * px_per_m), int(W * px_per_m)),
                      interpolation=cv2.INTER_CUBIC)
     col = cv2.applyColorMap(img, cv2.COLORMAP_INFERNO)
@@ -108,7 +109,7 @@ def compute_stats(run_dir: str | Path, smooth_s: float = 1.0, min_track_s: float
     fps = rep["source"]["fps"]
     radar = read_run_table(run_dir, "radar")
     if radar is None:
-        raise SystemExit("radar tablosu yok: önce futbol-radar çalıştırın")
+        raise SystemExit("radar table missing: run futbol-radar first")
     tf = read_run_table(run_dir, "team_frames")
     team_at = {(f, tid): tm for f, tid, tm in zip(tf["frame"], tf["track_id"], tf["team"])} if tf else {}
 
@@ -119,7 +120,7 @@ def compute_stats(run_dir: str | Path, smooth_s: float = 1.0, min_track_s: float
     inside = (xy[:, 0] >= -3) & (xy[:, 0] <= L + 3) & (xy[:, 1] >= -3) & (xy[:, 1] <= W + 3)
     from futbol.radar import excluded_track_ids
 
-    inside &= ~np.isin(tid, list(excluded_track_ids(run_dir)))   # saha dışı görevliler (radar.py)
+    inside &= ~np.isin(tid, list(excluded_track_ids(run_dir)))   # off-pitch officials (radar.py)
 
     names = player_names(run_dir)
     rows = []
@@ -130,14 +131,14 @@ def compute_stats(run_dir: str | Path, smooth_s: float = 1.0, min_track_s: float
         if m.sum() < 2:
             continue
         d = track_distance(t[m], xy[m], fps, smooth_s)
-        # Çoğunluk yalnız takımı bilinen karelerden: renk çıkmayan karede (ör. sarı hakem forması
-        # kısmen çim tonunda) takım satırı yoktur.
+        # Majority only over frames with a known team: a frame where no colour could be taken (e.g. a yellow
+        # referee shirt partly in a grass tone) has no team row.
         teams = [tm for tm in (team_at.get((f, int(i)), -1) for f in fr[m]) if tm >= 0]
         vals, cnt = np.unique(teams, return_counts=True) if teams else (np.array([-1]), np.array([1]))
         team = int(vals[np.argmax(cnt)])
         if d["duration_s"] < min_track_s:
             continue
-        rows.append({"track_id": int(i), "player": names.get(int(i), f"iz {int(i)}"), "team": {0: "A", 1: "B", 2: "diger", -1: "?"}[team],
+        rows.append({"track_id": int(i), "player": names.get(int(i), f"track {int(i)}"), "team": {0: "A", 1: "B", 2: "other", -1: "?"}[team],
                      "duration_s": round(d["duration_s"], 1),
                      "distance_m_approx": round(d["distance_m"], 1),
                      "avg_speed_kmh_approx": round(3.6 * d["distance_m"] / max(d["duration_s"], 1e-6), 1),
@@ -154,15 +155,15 @@ def compute_stats(run_dir: str | Path, smooth_s: float = 1.0, min_track_s: float
         w.writerows(rows)
 
     if images and rows:
-        top = [_draw_heat(cv2, team_heat[k], f"Takim {'AB'[k]} isi haritasi (YAKLASIK, homografi tahmini)")
+        top = [_draw_heat(cv2, team_heat[k], f"Team {'AB'[k]} heat map (APPROXIMATE, homography estimate)")
                for k in (0, 1)]
-        cv2.imwrite(str(run_dir / "heatmap_takim.png"), np.vstack(top))
-        tiles = [_draw_heat(cv2, h, f"iz {i} ({'AB?'[tm] if tm in (0, 1) else 'diger'}), {dur:.0f} sn", 3)
+        cv2.imwrite(str(run_dir / "heatmap_teams.png"), np.vstack(top))
+        tiles = [_draw_heat(cv2, h, f"track {i} ({'AB?'[tm] if tm in (0, 1) else 'other'}), {dur:.0f} s", 3)
                  for dur, i, tm, h in sorted(track_heats, reverse=True)[:12]]
         while len(tiles) % 4:
             tiles.append(np.zeros_like(tiles[0]))
         grid = np.vstack([np.hstack(tiles[k:k + 4]) for k in range(0, len(tiles), 4)])
-        cv2.imwrite(str(run_dir / "heatmap_izler.png"), grid)
+        cv2.imwrite(str(run_dir / "heatmap_tracks.png"), grid)
 
     by_team: dict[str, list[float]] = {}
     for r in rows:
@@ -176,7 +177,7 @@ def compute_stats(run_dir: str | Path, smooth_s: float = 1.0, min_track_s: float
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(description="Radar üzerinden yaklaşık mesafe ve ısı haritası")
+    p = argparse.ArgumentParser(description="Approximate distance and heat map from the radar")
     p.add_argument("run", type=Path)
     p.add_argument("--smooth-s", type=float, default=1.0)
     a = p.parse_args(argv)

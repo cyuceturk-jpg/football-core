@@ -1,1 +1,1 @@
-"""Girdi/çıktı: video kaynağı (source.py) ve Parquet tablo yazıcı/okuyucu (sink.py)."""
+"""Input/output: video source (source.py) and Parquet table writer/reader (sink.py)."""

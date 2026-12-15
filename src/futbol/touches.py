@@ -1,20 +1,20 @@
-"""Topa gerçekten kim dokundu: görüntüde yakınlık + topun hızındaki değişim.
+"""Who really touched the ball: proximity in the image + change in the ball's velocity.
 
-Sorun (11.12.2026, elle izlemede: "o iki oyuncu topa müdahale etmiyor"): sahiplik (ball.py) topa
-görüntüde en yakın AYAK noktasına bakar. Havadan geçen top, arkadaki oyuncunun ayağına denk
-gelince sahte temas (ve sahte pas) çıkıyordu; kafa ve göğüs temasları ise ayağa uzak olduğu
-için hiç görülmüyordu. Gerçek temas topun yönünü ya da hızını değiştirir; üzerinden geçip
-giden top aynı hızla devam eder.
+Problem (seen while reviewing by eye: "those two players are not involved in the ball"):
+possession (ball.py) looks at the FOOT point nearest to the ball in the image. A ball flying
+through the air that lined up with the foot of a player behind it produced a false touch (and a
+false pass); head and chest touches were never seen because they are far from the foot. A real
+touch changes the ball's direction or speed; a ball passing over carries on at the same speed.
 
-Kurallar (hız kamera hareketi telafili, piksel/kare, 1080p eşikleri):
-  1. Yakınlık: top oyuncu kutusuna `body_ratio` x boy kadar yakınsa o kare o oyuncunundur
-     (kafa, göğüs); değilse ball tablosundaki ayak-yakınlığı sahibi kalır.
-  2. Kırılma: topun gelişi ile gidişi arasındaki hız farkı büyükse (>= `min_dv` ve hızlı
-     olanın `rel_dv` katı) ve o noktaya `kink_ratio` x boy içinde bir oyuncu varsa, o oyuncu
-     dokunmuştur (top temas karesinde tespit edilememiş olsa bile). Yerçekimi hızı yavaş
-     yavaş değiştirir; bu eşiğin altında kalır.
-  3. Üzerinden geçme: kısa (< `short_s`) bir yakınlık bölümünde top hızlı ilerliyorsa ve o
-     oyuncuya ait bir kırılma yoksa temas yoktur.
+Rules (velocity is camera-motion compensated, pixels/frame, thresholds for 1080p):
+  1. Proximity: if the ball is within `body_ratio` x height of a player's box, that frame belongs
+     to that player (head, chest); otherwise the foot-proximity owner from the ball table stays.
+  2. Kink: if the velocity difference between the ball's arrival and departure is large
+     (>= `min_dv` and `rel_dv` times the faster one) and a player is within `kink_ratio` x height
+     of that point, that player touched it (even if the ball was not detected on the touch frame).
+     Gravity changes velocity slowly; it stays below this threshold.
+  3. Fly-by: if the ball moves fast during a short (< `short_s`) proximity spell and there is no
+     kink belonging to that player, there was no touch.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ Vec = tuple[float, float]
 
 
 def warp(p: Vec, f0: int, f1: int, cams: dict[int, tuple]) -> Vec:
-    """f0 karesindeki noktayı kamera hareketiyle f1 karesine taşır."""
+    """Carry a point in frame f0 to frame f1 using the camera motion."""
     x, y = p
     for f in range(f0 + 1, f1 + 1):
         if f in cams:
@@ -36,7 +36,7 @@ def warp(p: Vec, f0: int, f1: int, cams: dict[int, tuple]) -> Vec:
 
 
 def velocity(det: dict[int, Vec], cams: dict, f_from: int, f_to: int) -> Vec | None:
-    """[f_from, f_to] içindeki ilk ve son tespitten ortalama hız; en az 2 kare ara gerekir."""
+    """Mean velocity from the first and last detection in [f_from, f_to]; needs at least 2 frames between them."""
     fs = [f for f in range(f_from, f_to + 1) if f in det]
     if len(fs) < 2 or fs[-1] - fs[0] < 2:
         return None
@@ -47,14 +47,14 @@ def velocity(det: dict[int, Vec], cams: dict, f_from: int, f_to: int) -> Vec | N
 
 
 def box_distance(p: Vec, box: tuple[float, float, float, float]) -> float:
-    """Noktanın kutuya uzaklığı, kutu boyu biriminde (içerideyse 0)."""
+    """Distance from the point to the box in units of box height (0 if inside)."""
     x, y = p
     x1, y1, x2, y2 = box
     return math.hypot(max(x1 - x, 0.0, x - x2), max(y1 - y, 0.0, y - y2)) / max(1.0, y2 - y1)
 
 
 def nearest_body(p: Vec, boxes: dict[int, tuple], ratio: float) -> int:
-    """Kutusu noktaya `ratio` x boy içinde olan en yakın oyuncu (eşitlikte ayağı yakın olan); yoksa -1."""
+    """Nearest player whose box is within `ratio` x height of the point (ties: the nearer foot); -1 if none."""
     best, key = -1, None
     for i, b in boxes.items():
         d = box_distance(p, b)
@@ -68,7 +68,7 @@ def nearest_body(p: Vec, boxes: dict[int, tuple], ratio: float) -> int:
 def find_kinks(det: dict[int, Vec], cams: dict, boxes: dict[int, dict[int, tuple]], fps: float,
                kink_ratio: float = 0.6, min_dv: float = 7.0, rel_dv: float = 0.55,
                max_gap_s: float = 0.6, scale: float = 1.0) -> list[dict[str, int]]:
-    """Kural 2: [{frame, owner}], kare sırasında. `frame` temasın atandığı tespit karesi."""
+    """Rule 2: [{frame, owner}] in frame order. `frame` is the detection frame the touch is assigned to."""
     win = max(3, int(round(0.24 * fps)))
     gap = int(round(max_gap_s * fps))
     found = []
@@ -86,10 +86,10 @@ def find_kinks(det: dict[int, Vec], cams: dict, boxes: dict[int, dict[int, tuple
             found.append((dv / max(fast, 1e-6), f, nxt))
     done: list[int] = []
     out = []
-    for _, f, nxt in sorted(found, reverse=True):      # en keskin kırılma önce
+    for _, f, nxt in sorted(found, reverse=True):      # sharpest kink first
         if any(abs(f - g) <= win for g in done):
             continue
-        # Temas f ile nxt arasında: uçlardaki tespitlerden oyuncuya yakın olanı al.
+        # The touch lies between f and nxt: of the two end detections take the one nearer a player.
         best = None
         for g in (f, nxt):
             i = nearest_body(det[g], boxes.get(g, {}), kink_ratio)
@@ -107,7 +107,7 @@ def find_kinks(det: dict[int, Vec], cams: dict, boxes: dict[int, dict[int, tuple
 def touch_owners(frames: list[int], owners: list[int], det: dict[int, Vec],
                  boxes: dict[int, dict[int, tuple]], kinks: list[dict[str, int]],
                  body_ratio: float = 0.2) -> list[int]:
-    """Kural 1 ve 2: kare başına dokunan oyuncu (yoksa -1). `owners` ball tablosunun sahibi."""
+    """Rules 1 and 2: the player touching per frame (-1 if none). `owners` are the owners from the ball table."""
     out = []
     for f, o in zip(frames, owners):
         if f in det:
@@ -124,7 +124,7 @@ def touch_owners(frames: list[int], owners: list[int], det: dict[int, Vec],
 
 def is_flyby(spell: dict[str, Any], det: dict[int, Vec], cams: dict, kinks: list[dict[str, int]],
              fps: float, short_s: float = 0.4, min_speed: float = 6.0, scale: float = 1.0) -> bool:
-    """Kural 3: top bu oyuncunun yanından, ona ait bir kırılma olmadan hızla mı geçti?"""
+    """Rule 3: did the ball pass this player at speed without a kink belonging to them?"""
     a, b = spell["start"], spell["end"]
     if (b - a + 1) / fps >= short_s:
         return False

@@ -1,36 +1,36 @@
-# Faz 0 varsayılan ayarları. Sayılar başlangıç değeridir, ölçümle ayarlanacak.
+# Default settings. The numbers are starting values, to be tuned by measurement.
 source:
-  # Ölçüm (28.11.2026, M1, sentetik 1080p50): VideoToolbox 180-190 kare/sn,
-  # yazılım çözme 780-960 kare/sn. GPU->CPU kopyası maliyetli. Gerçek klipte
-  # ve 4K'da yeniden ölçülecek; şimdilik kapalı.
-  hwaccel: false         # true: Mac'te VideoToolbox, NVIDIA'da cuda
-  work_width: 1280       # Tespit için küçültülmüş kare genişliği (null = orijinal)
+  # Measured (M1, synthetic 1080p50): VideoToolbox 180-190 frames/s,
+  # software decoding 780-960 frames/s. The GPU->CPU copy is costly. To be re-measured on a real
+  # clip and at 4K; off for now.
+  hwaccel: false         # true: VideoToolbox on Mac, cuda on NVIDIA
+  work_width: 1280       # Frame width downscaled for detection (null = original)
 
 ring_buffer:
-  seconds: 3.0           # Olaylar (temas, sekme) için son N saniyenin karesi
-  memory_budget_mb: 1500 # 8 GB M1 için güvenli üst sınır
+  seconds: 3.0           # Frames of the last N seconds, for events (touch, bounce)
+  memory_budget_mb: 1500 # Safe upper bound for an 8 GB M1
 
 window:
-  length_s: 30.0         # Sayısal veri penceresi
-  step_s: 25.0           # Adım (örtüşme = length - step = 5 sn)
+  length_s: 30.0         # Window for numeric data
+  step_s: 25.0           # Step (overlap = length - step = 5 s)
 
 detector:
-  # Lisans: RF-DETR Apache-2.0. Sadece nano/small/medium/large (bkz. docs/05).
-  # Ölçüm (M1, MPS, 1280x720 giriş, derlenmiş): nano fp16 29 ms/kare,
+  # Licence: RF-DETR Apache-2.0. Only nano/small/medium/large (see THIRD_PARTY.md).
+  # Measured (M1, MPS, 1280x720 input, compiled): nano fp16 29 ms/frame,
   # nano fp32 32, small fp16 47, small fp32 54.
   enabled: true
   backend: rfdetr
-  size: small            # 10.12.2026 proje kararı: top bulma ve takip sürekliliği daha iyi (docs/06)
+  size: small            # project decision: better ball finding and track continuity
   compile: true
   dtype: float16
-  person_threshold: 0.3    # 11.12.2026 proje kararı: takip parçalanması belirgin azaldı (docs/09)
-  ball_threshold: 0.25     # top küçük, eşik düşük; yanlış pozitifler Faz 1'de elenecek
+  person_threshold: 0.3    # project decision: track fragmentation dropped noticeably
+  ball_threshold: 0.25     # the ball is small, so the threshold is low; false positives are filtered later
   every_n: 1
   models_dir: models
-  # Döşeme = isteğe bağlı KALİTE MODU (11.12.2026 proje kararı). Karenin üst bandını 3 parçaya bölüp ayrıca tespit eder. Uzak oyuncu ve
-  # kaleci bulunur; ~3,9x yavaş (46 -> 180 ms/kare). Kapalı; açmak için: tile_rows: [0.0, 0.5]
-  # Hızlı seçenek (docs/09 gece 2, ölçüldü): tile_rows: [0.0, 0.35], tile_cols: 2, tile_auto_band: true
-  # -> aynı kalite, 134 ms/kare. tile_every_n: 2 eklenirse 90 ms/kare, kazancın ~yarısı kalır.
+  # Tiling = an optional QUALITY MODE. Splits the upper band of the frame into 3 tiles and detects on them separately. Finds distant players and
+  # goalkeepers; ~3.9x slower (46 -> 180 ms/frame). Off; to turn on: tile_rows: [0.0, 0.5]
+  # Fast option (measured): tile_rows: [0.0, 0.35], tile_cols: 2, tile_auto_band: true
+  # -> same quality, 134 ms/frame. Adding tile_every_n: 2 gives 90 ms/frame, keeping about half of the gain.
   tile_rows: null
   tile_cols: 3
   tile_overlap: 0.2
@@ -38,50 +38,50 @@ detector:
   tile_auto_band: false
 
 frame_filter:
-  # Tribün, yakın çekim, tekrar gösterimi gibi kareleri istatistikten çıkarır; takip orada
-  # sıfırlanır. Eşikler 10.12.2026'da ölçüldü (docs/06): iki yayın klibinde yeşil
-  # 0,54-0,77, boy 0,04-0,07, kişi 18-31 (hiçbiri atılmadı); RM klibindeki yakın çekimler
-  # yeşil 0,01-0,44, boy 0,34-0,83. Antrenman/halısahada kişi sayısı az olabilir: person_min'i düşür.
+  # Removes frames such as stands, close-ups and replays from the statistics; tracking is
+  # reset there. Thresholds were measured on two broadcast clips: green
+  # 0.54-0.77, height 0.04-0.07, persons 18-31 (none dropped); close-ups in a third clip had
+  # green 0.01-0.44, height 0.34-0.83. In training/five-a-side there may be few people: lower person_min.
   enabled: true
   green_min: 0.45
   height_max: 0.20
   person_min: 8
-  min_passed: 3            # 3: kare üç kontrolün hepsini geçmeli. 1: sadece üçü de kalırsa at.
+  min_passed: 3            # 3: a frame must pass all three checks. 1: drop only if all three fail.
 
 pitch:
-  # Saha dışı eleme (pitch.py, docs/09 gece 2): ayak altı çim değilse ya da ayak yakın yan çizginin
-  # line_margin x kutu boyu altındaysa kişi saha dışı; takibe girmez, pitch tablosunda işaretli kalır.
-  # Ölçüm (11.12.2026): yan hakem çizginin ~0,3-0,4 boy dışında (içeride kalır), kulübe/görevli >= ~1 boy.
+  # Off-pitch filtering (pitch.py): a person is off the pitch if there is no grass below the feet or the feet are
+  # below the near touchline by line_margin x box height; they do not enter tracking but stay marked in the pitch table.
+  # Measured: the assistant referee is ~0.3-0.4 heights outside the line (stays inside), the bench/officials >= ~1 height.
   enabled: true
   line_margin: 0.6
   touchline: true
 
 tracker:
   enabled: true
-  kind: botsort            # dönen kamera için kamera hareketi telafili
+  kind: botsort            # with camera-motion compensation, for a rotating camera
   lost_seconds: 1.5
-  high_conf: 0.35          # altı yalnız var olan izi sürdürür. 0,5'te uzak çizgideki oyuncu iz
-  activation: 0.35         # alamıyor, pasları kayboluyordu; iz sayısı bir miktar artar (docs/09)
+  high_conf: 0.35          # below this only keeps an existing track alive. At 0.5 a player on the far line did not
+  activation: 0.35         # get a track and their passes disappeared; the number of tracks rises somewhat
 
 team:
-  # Forma rengi kümeleme (team.py; yapı Roboflow sports TeamClassifier'dan uyarlandı, MIT).
-  # Gövde kırpıntısının çim dışı piksellerinin Lab medyanı; ilk pencerede k-means, en ağır iki küme
-  # takım A/B, gerisi "diğer" (hakem, yan hakem, kaleci, antrenör). Uzaklıkta L ekseni x 0,3.
-  # Ölçüm (11.12.2026, pas klibi, L x 0,3): takım içi ~5-15, kırmızı-sarı (yan hakem) ~31, koyu antrenör-kırmızı ~36.
+  # Shirt-colour clustering (team.py; the structure was adapted from the Roboflow sports TeamClassifier, MIT).
+  # Lab median of the non-grass pixels of the torso crop; k-means in the first window, the two heaviest clusters are
+  # team A/B, the rest "other" (referee, assistant referee, goalkeeper, coach). The L axis is x 0.3 in the distance.
+  # Measured (pass clip, L x 0.3): within a team ~5-15, red-yellow (assistant referee) ~31, dark coach-red ~36.
   enabled: true
   k: 4
   merge_dist: 20.0
   other_dist: 22.0
-  # Takım dışı kümeye (hakem sarısı, kaleci) takım merkezinden daha yakın renk de "diğer" (docs/09 gece 2)
+  # A colour closer to a non-team cluster (referee yellow, goalkeeper) than to a team centre is also "other"
   other_clusters: true
 
 ball:
-  # Top seçimi, sahip, sabit aday (penaltı noktası) işareti, sahiplik boşluğu doldurma (ball.py).
+  # Ball selection, owner, static-candidate (penalty spot) flag, possession gap filling (ball.py).
   enabled: true
-  max_gap_s: 2.5           # pencere örtüşmesinden (5 sn) küçük olmalı
-  near_ratio: 1.0          # top-ayak <= 1,0 x oyuncu boyu ise "yanında"
-  flag_static: true        # hiç kımıldamamış adayı silme, şüpheli işaretle (11.12.2026)
-  static_px: 12.0          # 1080p; eşik zamanla büyür (0,3 px/kare), bkz. ball.py
+  max_gap_s: 2.5           # must be smaller than the window overlap (5 s)
+  near_ratio: 1.0          # "near" if ball-foot <= 1.0 x player height
+  flag_static: true        # do not delete a candidate that never moved, flag it as suspicious
+  static_px: 12.0          # at 1080p; the threshold grows with time (0.3 px/frame), see ball.py
 
 output:
   dir: runs
