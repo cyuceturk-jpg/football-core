@@ -90,6 +90,8 @@ TEXT: dict[str, dict[str, str]] = {
         "poss_cov": "Topun sahibi bilinen kare: %{cov} ({n} kare)",
         "radar_cap": "{t} sn: oyuncular (takım rengi; sarı: hakem, gri: kaleci, halka: atanmamış) ve top (turuncu, görüntü izdüşümü ≈)",
         "heat_cap": "Takım {t}: konum süresi (sn), 1 m hücre, ≈",
+        "trk_title": "İz ısı haritası (iz {n})", "trk_hint": "Bir oyuncu satırına tıklayın: yalnız o izin ısı haritası.",
+        "trk_close": "Kapat",
         "table_note": "{shown} iz gösteriliyor (≥ {min} sn). Hakem ve kaleci ('diğer') {other} iz tabloda yok. "
                       "Mesafe ve hız kamera hareketi + elle girilen homografiye dayanır (yaklaşık).",
         "sprint_def": "Sprint: ≥ {v} km/s ve ≥ {s} sn.",
@@ -121,6 +123,8 @@ TEXT: dict[str, dict[str, str]] = {
         "poss_cov": "Frames with a known ball owner: {cov}% ({n} frames)",
         "radar_cap": "{t} s: players (team colour; yellow: referee, grey: goalkeeper, ring: unassigned) and ball (orange, image projection ≈)",
         "heat_cap": "Team {t}: time spent (s), 1 m cells, ≈",
+        "trk_title": "Track heat map (track {n})", "trk_hint": "Click a player row: heat map of that track only.",
+        "trk_close": "Close",
         "table_note": "{shown} tracks shown (≥ {min} s). {other} referee/goalkeeper ('other') tracks are not listed. "
                       "Distance and speed rely on camera motion plus hand-set homography (approximate).",
         "sprint_def": "Sprint: ≥ {v} km/h for ≥ {s} s.",
@@ -400,6 +404,50 @@ def heat_png(h: np.ndarray, color: str, px_per_m: int = 5) -> str:
     return "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode()
 
 
+TRACK_HZ = 5          # positions embedded per second (sub-sampled radar rows)
+TRACK_JS = """
+(function(){var D=JSON.parse(document.getElementById('tkdata').textContent),P=document.getElementById('tk'),
+C=P.querySelector('canvas'),X=C.getContext('2d'),PX=5,N=D.q;C.width=Math.round(D.L*PX);C.height=Math.round(D.W*PX);
+function rgb(h){return[1,3,5].map(function(i){return parseInt(h.substr(i,2),16)})}
+function show(id){var t=D.tracks[id];if(!t)return;var gw=Math.ceil(D.L),gh=Math.ceil(D.W),g=new Float32Array(gw*gh),R=4,S=1.5,i,j,k;
+for(k=0;k<t.length;k+=2){var x=t[k]/N,y=t[k+1]/N,cx=Math.floor(x),cy=Math.floor(y);
+for(i=-R;i<=R;i++)for(j=-R;j<=R;j++){var gx=cx+i,gy=cy+j;if(gx<0||gy<0||gx>=gw||gy>=gh)continue;
+var dx=gx+.5-x,dy=gy+.5-y;g[gy*gw+gx]+=Math.exp(-(dx*dx+dy*dy)/(2*S*S))/D.hz}}
+var m=0;for(i=0;i<g.length;i++)if(g[i]>m)m=g[i];var b=rgb(D.base),c=rgb(D.colors[id]),im=X.createImageData(C.width,C.height);
+for(var py=0;py<C.height;py++)for(var px=0;px<C.width;px++){var v=Math.pow(g[Math.floor(py/PX)*gw+Math.floor(px/PX)]/(m||1),.6),o=(py*C.width+px)*4;
+for(k=0;k<3;k++)im.data[o+k]=b[k]*(1-v)+c[k]*v;im.data[o+3]=255}
+X.putImageData(im,0,0);X.strokeStyle=D.line;X.lineWidth=1;
+D.lines.forEach(function(l){X.beginPath();for(k=0;k<l.length;k+=2){var u=l[k]*PX,w=l[k+1]*PX;k?X.lineTo(u,w):X.moveTo(u,w)}X.stroke()});
+P.querySelector('h3').textContent=D.title.replace('{n}',id);P.hidden=false}
+document.querySelectorAll('tr.trk').forEach(function(r){var f=function(){show(r.getAttribute('data-track'))};
+r.addEventListener('click',f);r.addEventListener('keydown',function(e){if(e.key==='Enter')f()})});
+P.querySelector('button').addEventListener('click',function(){P.hidden=true})})();
+"""
+
+
+def _track_heat_panel(d: dict[str, Any], rows: list[dict[str, Any]], T: Callable[..., str], pal: Any) -> str:
+    """Click-a-row panel: heat map of one track, drawn by a few lines of inline JS from embedded positions.
+
+    Single file, no external resources. Positions come from the radar table, sub-sampled to TRACK_HZ per second and
+    rounded to 0.1 m (stored as integer decimetres)."""
+    radar = d["radar"]
+    want = {int(r["track"]): r["team"] for r in rows}
+    step = max(1, round(d["fps"] / TRACK_HZ))
+    tracks: dict[int, list[int]] = {i: [] for i in want}
+    for f, i, px, py in zip(radar["frame"], radar["track_id"], radar["px"], radar["py"]):
+        i = int(i)
+        if i in tracks and int(f) % step == 0 and 0 <= px <= L and 0 <= py <= W:
+            tracks[i] += [int(round(px * 10)), int(round(py * 10))]
+    data = {"q": 10, "hz": TRACK_HZ, "L": L, "W": W, "base": "#%02x%02x%02x" % tuple(pal.heat_base),
+            "line": "#%02x%02x%02x" % tuple(pal.heat_line), "title": T("trk_title", n="{n}"),
+            "colors": {str(i): pal.fill[t] for i, t in want.items()},
+            "lines": [[round(float(v), 1) for xy in ln for v in xy] for ln in pitch_lines()],
+            "tracks": {str(i): v for i, v in tracks.items() if v}}
+    blob = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
+    return (f'<aside id="tk" hidden aria-live="polite"><button type="button">{T("trk_close")}</button><h3></h3><canvas></canvas></aside>'
+            f'<script type="application/json" id="tkdata">{blob}</script><script>{TRACK_JS}</script>')
+
+
 # ------------------------------------------------------------------------------------------- HTML
 CSS = (".exp{display:inline-block;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;"
            "border:1px solid #f0c36d;background:#fff7e6;color:#8a5a00;border-radius:99px;padding:0 6px;margin-left:4px;vertical-align:middle}")
@@ -436,8 +484,13 @@ svg.radar,img.heat{width:100%;display:block;border-radius:6px}
 .limits{background:var(--warn);border:1px solid var(--warnl)}
 .limits ul{margin:0;padding-left:18px;columns:2;column-gap:28px}.limits li{margin:0 0 4px;break-inside:avoid}
 footer{color:var(--mute);font-size:10.5px;margin-top:4px}
+tr.trk{cursor:pointer}tr.trk:hover td,tr.trk:focus td{background:#eef3f8;outline:none}
+#tk{position:fixed;right:16px;bottom:16px;width:380px;background:var(--card);border:1px solid var(--line);border-radius:8px;
+box-shadow:0 6px 24px rgba(31,41,51,.22);padding:10px 12px 8px;z-index:5}
+#tk h3{margin:0 0 6px;font-size:12px}#tk button{float:right;border:1px solid var(--line);background:#fff;border-radius:4px;cursor:pointer;font-size:11px}
+#tk canvas{width:100%;display:block;border-radius:4px}
 @page{size:A4 portrait;margin:6mm}
-@media print{body{background:#fff}.page{margin:0;border:0;padding:0;width:1060px;max-width:none;zoom:.67}
+@media print{#tk,.nohint{display:none!important}body{background:#fff}.page{margin:0;border:0;padding:0;width:1060px;max-width:none;zoom:.67}
 td,th{padding:1.5px 5px}.limits ul{columns:2}}
 """
 
@@ -497,11 +550,12 @@ def render(d: dict[str, Any], run: Path, lang: str, clip: str, measured: dict[st
         cells = [html.escape(r["name"]), num(r["dist"], 0, lang), num(r["dur"], 0, lang),
                  num(r["avg"], 1, lang), num(r["vmax"], 1, lang),
                  str(r["sprints"]), str(r["given"]), str(r["recv"]), str(r["lost"])]
-        body_rows.append("<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
+        body_rows.append(f'<tr class="trk" data-track="{r["track"]}" tabindex="0">' + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
     heads = ["col_player", "col_dist", "col_time", "col_avg", "col_max", "col_sprint", "col_pass", "col_recv", "col_lost"]
     table = ('<table><thead><tr>' + "".join(f"<th>{lab(h)}</th>" for h in heads) + "</tr></thead><tbody>"
              + "".join(body_rows) + "</tbody></table>")
 
+    track_panel = _track_heat_panel(d, rows, T, pal)
     radar, t_radar = radar_svg(d, run, opt.ball_to_pitch)
     heats = "".join(
         f'<figure style="margin:0"><img class="heat" alt="heat" src="{heat_png(d["heat"][t], pal.fill[t])}"/>'
@@ -529,10 +583,10 @@ def render(d: dict[str, Any], run: Path, lang: str, clip: str, measured: dict[st
 <section><h2>{T("sec_teams")}</h2>{bar}<div class="teams">{tcard(0)}{tcard(1)}</div>
 <p class="cap">{T("poss_cov", cov=round(cov_frames), n=known)}</p></section>
 <section><h2>{T("sec_radar")}</h2>{radar}<p class="cap">{T("radar_cap", t=round(t_radar, 1))}</p></section>
-<section><h2>{T("sec_players")}</h2>{table}<p class="cap">{T("table_note", shown=len(rows), min=int(MIN_TRACK_S), other=d["other"])} {T("sprint_def", v=round(opt.sprint_ms * 3.6, 1), s=opt.sprint_min_s)}</p></section>
+<section><h2>{T("sec_players")}</h2>{table}<p class="cap nohint">{T("trk_hint")}</p><p class="cap">{T("table_note", shown=len(rows), min=int(MIN_TRACK_S), other=d["other"])} {T("sprint_def", v=round(opt.sprint_ms * 3.6, 1), s=opt.sprint_min_s)}</p></section>
 <section><h2>{T("sec_heat")}</h2><div class="heats">{heats}</div></section>
 </div>
-{source_box}<section class="limits"><h2>{T("sec_limits")}</h2><ul>{"".join(f"<li>{x}</li>" for x in limits if x)}</ul></section>
+{track_panel}{source_box}<section class="limits"><h2>{T("sec_limits")}</h2><ul>{"".join(f"<li>{x}</li>" for x in limits if x)}</ul></section>
 <footer>futbol-report · {html.escape(run.name)}</footer></div></body></html>"""
 
 

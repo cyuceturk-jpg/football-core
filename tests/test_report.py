@@ -63,3 +63,18 @@ def test_build_report_refuses_one_file_name_for_two_languages(tmp_path):
     with pytest.raises(ValueError):
         build_report(tmp_path, out=tmp_path / "r.html")
 
+
+def test_track_heat_panel_is_embedded_and_rounded():
+    import json
+    import re
+
+    from futbol import colors
+    from futbol.report import TRACK_HZ, _track_heat_panel
+
+    d = {"fps": 25.0, "radar": {"frame": [0, 5, 6, 10, 11], "track_id": [7] * 5,
+                                "px": [10.04, 20.0, 99.0, 30.26, -5.0], "py": [5.0, 6.0, 7.0, 8.0, 9.0]}}
+    html_ = _track_heat_panel(d, [{"track": 7, "team": 0}], lambda k, **kw: k if k != "trk_title" else "Track heat map (track {n})",
+                              colors.get_palette())
+    data = json.loads(re.search(r'id="tkdata">(.*?)</script>', html_).group(1))
+    assert TRACK_HZ == 5 and data["tracks"]["7"] == [100, 50, 200, 60, 303, 80]   # every 5th frame, in 0.1 m units, in-pitch only
+    assert data["title"] == "Track heat map (track {n})" and "http" not in html_
