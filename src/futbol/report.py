@@ -83,7 +83,6 @@ TEXT: dict[str, dict[str, str]] = {
     "tr": {
         "title": "Maç Raporu (iskelet)",
         "subtitle": "Tek kamera yayın görüntüsünden otomatik analiz",
-        "badge": "Ar-Ge, kamu dışı",
         "clip": "Klip", "duration": "Süre", "resolution": "Çözünürlük", "model": "Model",
         "generated": "Üretim",
         "sec_teams": "Takım karşılaştırması", "sec_players": "Oyuncu (iz) tablosu",
@@ -115,7 +114,6 @@ TEXT: dict[str, dict[str, str]] = {
     "en": {
         "title": "Match Report (skeleton)",
         "subtitle": "Automatic analysis from single-camera broadcast footage",
-        "badge": "R&D, not public",
         "clip": "Clip", "duration": "Duration", "resolution": "Resolution", "model": "Model",
         "generated": "Generated",
         "sec_teams": "Team comparison", "sec_players": "Player (track) table",
@@ -427,7 +425,6 @@ body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 -apple-system
 .page{max-width:1120px;margin:18px auto;padding:20px 24px;background:#fff;border:1px solid var(--line);border-radius:10px}
 header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid var(--ink);padding-bottom:10px;margin-bottom:12px}
 h1{font-size:22px;margin:0 0 2px;letter-spacing:-.01em}.sub{color:var(--mute);margin:0}
-.badge{display:inline-block;font-size:10.5px;font-weight:600;border:1px solid var(--warnl);background:var(--warn);color:#8a5a00;border-radius:99px;padding:2px 9px;margin-left:8px;vertical-align:middle}
 .meta{display:grid;grid-template-columns:repeat(5,auto);gap:4px 18px;font-size:12px;color:var(--mute);margin-top:6px}
 .meta b{display:block;color:var(--ink);font-size:13px;font-weight:600}
 h2{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--mute);margin:0 0 8px;font-weight:700}
@@ -539,7 +536,7 @@ def render(d: dict[str, Any], run: Path, lang: str, clip: str, measured: dict[st
     return f"""<!DOCTYPE html>
 <html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(clip)} · {html.escape(texts[lang]["title"])}</title><style>{CSS}{EXP_CSS if opt.experimental else ""}</style></head><body><div class="page">
-<header><div><h1>{T("title")}<span class="badge">{T("badge")}</span></h1><p class="sub">{T("subtitle")}</p>
+<header><div><h1>{T("title")}</h1><p class="sub">{T("subtitle")}</p>
 <div class="meta">{meta_html}</div></div></header>
 <div class="grid">
 <section><h2>{T("sec_teams")}</h2>{bar}<div class="teams">{tcard(0)}{tcard(1)}</div>

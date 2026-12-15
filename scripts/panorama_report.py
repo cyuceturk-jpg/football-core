@@ -57,7 +57,6 @@ tr = {
  "lim_gt": (f"Doğruluk ölçümü ayrı bir yayın görüntüsünde {bm['ball_total']} etiketli karede yapıldı (top {bm['ball_found']} doğru / {bm['ball_wrong']} yanlış / "
             f"{bm['ball_total'] - bm['ball_found'] - bm['ball_wrong']} yok); " if bm else "Etiketli doğruluk ölçümü verilmedi; ")
            + f"bu panorama için yalnız {n_chk} karelik görsel top kontrolü var. Oyuncu tespiti, takip ve takım ayrımı bu klipte etiketle doğrulanmadı.",
- "lim_data": "Görüntü lisansı için kaynak kutusuna bakın. Ticari kullanımdan önce tespit ağırlığının ve eğitim verisinin lisansını kontrol edin.",
  "lim_pass": "Pas tespiti deneysel (sahiplik değişimi); yalnız güvenilir top karelerine dayanır, havadaki uzun paslar ve kısa dokunuşlar kaçabilir.",
  "table_note": "{shown} iz gösteriliyor (≥ {min} sn). Hakem ve kaleci ('diğer') {other} iz tabloda yok. Mesafe ve hız, sabit kameradan silindirik homografiyle (varsayılan saha ölçüsü) hesaplandı, yaklaşıktır.",
 }
@@ -70,7 +69,6 @@ en = {
  "lim_gt": (f"Accuracy was measured on {bm['ball_total']} labelled frames of a separate broadcast clip (ball {bm['ball_found']} correct / {bm['ball_wrong']} wrong / "
             f"{bm['ball_total'] - bm['ball_found'] - bm['ball_wrong']} empty); " if bm else "No labelled accuracy measurement was supplied; ")
            + f"for this panorama there is only a {n_chk}-frame visual ball check. Player detection, tracking and teams were not verified against labels on this clip.",
- "lim_data": "See the source box for the footage licence. Check the licence of the detector weights and training data before any commercial use.",
  "lim_pass": "Pass detection is experimental (possession change); it relies on trusted-ball frames only, long aerial passes and quick touches can be missed.",
  "table_note": "{shown} tracks shown (≥ {min} s). {other} referee/goalkeeper ('other') tracks are not listed. Distance and speed come from the fixed camera through a cylindrical homography (assumed pitch size), approximate.",
 }
