@@ -35,11 +35,12 @@ import av
 import numpy as np
 import pyarrow.parquet as pq
 
+from futbol.colors import OUTLINE_HEX, REFEREE_HEX, KEEPER_HEX, hex_to_rgb, add_palette_arg, set_palette, team_rgb
 from futbol.names import player_names, short
 
 # Colours are RGB (frames are RGB; an RGB array is passed to OpenCV).
-TEAM_COLORS = {0: (40, 130, 255), 1: (235, 50, 50), 2: (255, 215, 0), -1: (235, 235, 235)}
-TEAM_LABELS = {0: "team A", 1: "team B", 2: "other (referee, keeper)", -1: "team unknown"}
+# Team colours come from futbol.colors (palette chosen with --palette); this is only the legend text.
+TEAM_LABELS = {0: "team A", 1: "team B", 2: "referee", -2: "goalkeeper", -1: "team unknown"}
 OFF_PITCH = (150, 150, 150)
 BALL_DET = (255, 140, 0)
 BALL_FILL = (200, 60, 255)
@@ -110,7 +111,8 @@ def draw_legend(cv2, img, teams: bool, pitch: bool, passes: bool = False, origin
         ("suspicious candidate (penalty spot etc.)", "suspicious"), ("unselected ball candidate", "candidate"),
     ]
     if teams:
-        rows += [(TEAM_LABELS[k], TEAM_COLORS[k]) for k in (0, 1, 2, -1)]
+        rows += [(TEAM_LABELS[0], team_rgb(0)), (TEAM_LABELS[1], team_rgb(1)), (TEAM_LABELS[2], hex_to_rgb(REFEREE_HEX)),
+                 (TEAM_LABELS[-2], hex_to_rgb(KEEPER_HEX)), (TEAM_LABELS[-1], team_rgb(-1))]
     if pitch:
         rows.append(("off pitch (bench, official)", OFF_PITCH))
     if passes:
@@ -161,6 +163,9 @@ def render_run(run_dir: str | Path, video: str | Path | None = None, out: str | 
     excluded = excluded_track_ids(run_dir)   # "referee" tracks found off the pitch by the homography
     names = {i: short(n) for i, n in player_names(run_dir).items()}
     has_pitch = bool(cursors["pitch"].parts)
+    from futbol.radar import colour_roles
+    from futbol.io.sink import read_run_table
+    roles = colour_roles(run_dir)    # keeper / referee colour for "other" tracks
     # Pass events (passes.py, after the run; small table): the arrow, while the ball is on its way and until 1 s after.
     pass_events = []
     for p_ in sorted(glob.glob(str(run_dir / "passes" / "part-*.parquet"))):
@@ -204,8 +209,9 @@ def render_run(run_dir: str | Path, video: str | Path | None = None, out: str | 
                     cv2.rectangle(img, P(r["x1"], r["y1"]), P(r["x2"], r["y2"]), OFF_PITCH, 1)
                     continue
                 team = team_now.get(tid, team_of.get(tid, -1))
-                c = TEAM_COLORS[team] if has_teams else TEAM_COLORS[-1]
+                c = team_rgb(team if has_teams else -1, roles.get(tid, ""))
                 p1, p2 = P(r["x1"], r["y1"]), P(r["x2"], r["y2"])
+                cv2.rectangle(img, p1, p2, hex_to_rgb(OUTLINE_HEX), 4)    # dark edge: a white kit must stay visible
                 cv2.rectangle(img, p1, p2, c, 2)
                 cv2.putText(img, names.get(tid, str(tid)), (p1[0], p1[1] - 4), cv2.FONT_HERSHEY_SIMPLEX,
                             0.4, c, 1, cv2.LINE_AA)
@@ -251,7 +257,7 @@ def render_run(run_dir: str | Path, video: str | Path | None = None, out: str | 
                 if hrow:
                     Hm = np.array([[hrow[0][f"h{i}{j}"] for j in range(3)] for i in range(3)])
                     radar_view.draw_lines_on_frame(cv2, img, Hm, sx, sy)
-                radar_view.draw_inset(cv2, img, cursors["radar"].get(f), {**team_of, **team_now})
+                radar_view.draw_inset(cv2, img, cursors["radar"].get(f), {**team_of, **team_now}, roles)
 
             cv2.putText(img, f"{frame.t:7.2f}s  #{f}", (10, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
                         (255, 255, 255), 2, cv2.LINE_AA)
@@ -278,7 +284,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--video", type=Path, help="use this video instead of the path in report.json")
     p.add_argument("--out", type=Path)
     p.add_argument("--radar", action="store_true", help="bird's-eye radar in the corner (needs the radar table)")
+    add_palette_arg(p)
     a = p.parse_args(argv)
+    set_palette(a.palette)
     print(render_run(a.run, a.video, a.out, radar=a.radar))
 
 

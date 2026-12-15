@@ -30,7 +30,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from futbol.io.sink import read_run_table  # noqa: E402
 from futbol.radar import L, W, pitch_lines  # noqa: E402
-from futbol.render import TEAM_COLORS  # noqa: E402
+from futbol.colors import add_palette_arg, set_palette, team_rgb  # noqa: E402
+from futbol.radar import colour_roles  # noqa: E402
 
 BALL_COLOR = (255, 140, 0)
 
@@ -62,7 +63,7 @@ class RadarPanel:
         return int(x * self.s + self.m), int(y * self.s + self.m + 28)
 
     def draw(self, cv2, rows: list[dict], team: dict[int, int], ball_xy: tuple[float, float] | None,
-             title: str) -> np.ndarray:
+             title: str, roles: dict[int, str] | None = None) -> np.ndarray:
         img = np.zeros((self.h, self.w, 3), np.uint8)
         img[:] = (28, 92, 44)
         for ln in self.lines:
@@ -80,7 +81,7 @@ class RadarPanel:
             if tid not in seen:
                 del self.trail[tid]
         for tid, tr in self.trail.items():
-            c = TEAM_COLORS.get(team.get(tid, -1), TEAM_COLORS[-1])
+            c = team_rgb(team.get(tid, -1), (roles or {}).get(tid, ""))
             if len(tr) > 1:
                 cv2.polylines(img, [np.array(tr, np.int32)], False, c, 3, cv2.LINE_AA)
             cv2.circle(img, tr[-1], 11, c, -1, cv2.LINE_AA)
@@ -117,7 +118,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--mp4", action="store_true", help="also write demo.mp4 from the same frames")
     p.add_argument("--rerender", action="store_true", help="regenerate preview.mp4")
     p.add_argument("--video", type=Path, help="if the video path in the run has moved")
+    add_palette_arg(p)
     a = p.parse_args(argv)
+    set_palette(a.palette)
 
     import cv2
     from PIL import Image
@@ -136,6 +139,7 @@ def main(argv: list[str] | None = None) -> None:
     by_team = group_by_frame(read_run_table(run, "team_frames"))
     by_ball = group_by_frame(read_run_table(run, "ball"))
     by_h = group_by_frame(read_run_table(run, "homography"))
+    roles = colour_roles(run)
     team_track: dict[int, int] = {}
     tt = read_run_table(run, "teams")
     if tt:
@@ -158,7 +162,7 @@ def main(argv: list[str] | None = None) -> None:
                 panel = RadarPanel(img.shape[0], trail_frames=max(2, int(fps_src)))
             team = {**team_track, **{int(r["track_id"]): int(r["team"]) for r in by_team.get(i, [])}}
             rimg = panel.draw(cv2, by_radar.get(i, []), team, ball_on_pitch(by_ball.get(i, []), by_h.get(i, [])),
-                              "radar (homography: hand-set 4+ points, APPROXIMATE)")
+                              "radar (homography: hand-set 4+ points, APPROXIMATE)", roles)
             # Sample by time (the duration stays right even for non-integer ratios such as 25 fps -> 10 fps).
             slot = int((i - f0) * a.fps / fps_src) if i >= f0 else -1
             if slot < 0 or slot == last_slot:

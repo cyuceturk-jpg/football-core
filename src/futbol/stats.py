@@ -32,6 +32,7 @@ from typing import Any
 import numpy as np
 
 from futbol.io.sink import read_run_table
+from futbol.colors import add_palette_arg, set_palette
 from futbol.names import player_names
 
 from futbol.radar import L, W, pitch_lines
@@ -180,7 +181,9 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description="Approximate distance and heat map from the radar")
     p.add_argument("run", type=Path)
     p.add_argument("--smooth-s", type=float, default=1.0)
+    add_palette_arg(p)
     a = p.parse_args(argv)
+    set_palette(a.palette)
     print(json.dumps(compute_stats(a.run, a.smooth_s), ensure_ascii=False, indent=2))
 
 

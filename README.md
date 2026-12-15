@@ -16,6 +16,8 @@ Fixed-panorama clip: detection, tracking and teams (left), pitch radar (right), 
 
 <img src="docs/media/report.png" alt="One-page match report" width="600">
 
+Team colours: `--palette contrast` (default: A blue, B red) or `--palette kit` (A white, B navy, green pitch); see `docs/media/variants/` for both.
+
 No face recognition, no player identification: players are tracks, told apart by position and kit colour only.
 
 Footage: one panoramic match video from SoccerTrack v2 (Scott, Uchida, Kuroda, Kim, Fujii, 2025; https://huggingface.co/datasets/atomscott/soccertrack-v2), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes: a 45-second excerpt, cropped to the pitch area, with detection, tracking and statistics overlays added. Only the video was used; the dataset's annotations and code were not used.
@@ -72,7 +74,7 @@ python scripts/panorama_radar.py runs/panorama                                 #
 cp runs/panorama/player_stats.csv runs/panorama/player_stats_v1.csv            # panorama_stats.py reads this copy
 python -m futbol.passes runs/panorama && python scripts/panorama_stats.py runs/panorama
 python scripts/panorama_ball_check.py CLIP runs/panorama                       # 20-frame visual ball check
-python scripts/panorama_report.py runs/panorama [--measured measured.json]     # HTML report, experimental badges
+python scripts/panorama_report.py runs/panorama [--measured measured.json]     # HTML report
 ```
 
 **Writing a config for a new camera**

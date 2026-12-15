@@ -42,7 +42,7 @@ def test_measured_is_read_from_json_or_reported_as_not_measured(tmp_path):
 def test_report_options_defaults_keep_broadcast_behaviour_and_texts_are_not_mutated():
     from futbol.report import LANGS, ReportOptions, linkify, merged_texts
     o = ReportOptions()
-    assert (o.experimental, o.source_note, o.speed_fn, o.sprint_fn, o.ball_to_pitch, o.extra_limits) == (False, None, None, None, None, ())
+    assert (o.source_note, o.speed_fn, o.sprint_fn, o.ball_to_pitch, o.extra_limits) == (None, None, None, None, ())
     assert o.sprint_ms == SPRINT_MS and merged_texts(None) == {lg: TEXT[lg] for lg in LANGS}
     before = TEXT["en"]["title"]
     m = merged_texts(ReportOptions(texts={"en": {"title": "Custom"}}))

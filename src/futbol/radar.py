@@ -210,6 +210,27 @@ def drift_m(H_pred: np.ndarray, H_key: np.ndarray, image_pts: np.ndarray, step: 
             "max_m": round(float(d.max()), 2)}
 
 
+def colour_roles(run_dir: str | Path) -> dict[int, str]:
+    """Role per track for marker colours: the detector's role where there is one; otherwise an "other" track
+    (team value 2) whose median pitch x lies inside a penalty area (16.5 m from a goal line) is called a goalkeeper
+    and any other "other" track a referee. A heuristic for drawing only (never used for statistics)."""
+    from futbol.io.sink import read_run_table
+
+    roles = dict(track_roles(read_run_table(run_dir, "tracks") or {}))
+    teams, rad = read_run_table(run_dir, "teams"), read_run_table(run_dir, "radar")
+    if not teams or not rad:
+        return roles
+    xs: dict[int, list[float]] = {}
+    for tid, px in zip(rad["track_id"], rad["px"]):
+        xs.setdefault(int(tid), []).append(float(px))
+    for tid, team in zip(teams["track_id"], teams["team"]):
+        tid = int(tid)
+        if int(team) == 2 and tid not in roles and tid in xs:
+            m = float(np.median(xs[tid]))
+            roles[tid] = "goalkeeper" if (m < 16.5 or m > L - 16.5) else "referee"
+    return roles
+
+
 def build_radar(run_dir: str | Path, points_file: str | Path, margin_m: float = 2.0,
                 min_ratio: float = 0.5, exclude_officials: bool = True) -> dict[str, Any]:
     """Write the homography and radar tables from the run's camera and tracks tables."""
@@ -303,23 +324,27 @@ class RadarView:
             if len(q) > 1:
                 cv2.polylines(img, [q], False, (0, 230, 230), 1, cv2.LINE_AA)
 
-    def draw_inset(self, cv2, img, rows: list[dict[str, Any]], team_of: dict[int, int]) -> None:
-        from futbol.render import TEAM_COLORS
+    def draw_inset(self, cv2, img, rows: list[dict[str, Any]], team_of: dict[int, int],
+                   roles: dict[int, str] | None = None) -> None:
+        from futbol.colors import get_palette, hex_to_rgb, team_rgb
+
+        pal = get_palette()
 
         s, m = self.s, self.m
         w, h = int(L * s) + 2 * m, int(W * s) + 2 * m
         H, Wimg = img.shape[:2]
         x0, y0 = Wimg - w - 10, H - h - 10
         roi = img[y0:y0 + h, x0:x0 + w]
-        roi[:] = (roi * 0.25 + np.array([20, 90, 40]) * 0.75).astype(np.uint8)
+        roi[:] = (roi * 0.25 + np.array(hex_to_rgb(pal.pitch_bg) if pal.name == "kit" else (20, 90, 40)) * 0.75).astype(np.uint8)
         for ln in self.lines:
             q = (ln * s + m).astype(np.int32)
-            cv2.polylines(roi, [q], False, (230, 230, 230), 1, cv2.LINE_AA)
+            cv2.polylines(roi, [q], False, hex_to_rgb(pal.pitch_line) if pal.name == "kit" else (230, 230, 230), 1, cv2.LINE_AA)
         for r in rows:
             px, py = r["px"], r["py"]
             if not (-3 <= px <= L + 3 and -3 <= py <= W + 3):
                 continue
-            c = TEAM_COLORS.get(team_of.get(int(r["track_id"]), -1), TEAM_COLORS[-1])
+            tid = int(r["track_id"])
+            c = team_rgb(team_of.get(tid, -1), (roles or {}).get(tid, ""))
             p = (int(px * s + m), int(py * s + m))
             cv2.circle(roi, p, 3, c, -1, cv2.LINE_AA)
             cv2.circle(roi, p, 3, (0, 0, 0), 1, cv2.LINE_AA)

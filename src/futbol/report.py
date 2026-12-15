@@ -27,14 +27,14 @@ from typing import Any, Callable
 import numpy as np
 
 from futbol.io.sink import read_run_table
+from futbol.colors import add_palette_arg, get_palette, set_palette, team_hex
 from futbol.names import player_names
-from futbol.radar import L, W, excluded_track_ids, pitch_lines, project
+from futbol.radar import L, W, excluded_track_ids, pitch_lines, project, colour_roles
 from futbol.stats import heatmap, smooth_track, track_distance
 
 SPRINT_MS = 7.0        # 25.2 km/h
 SPRINT_MIN_S = 1.0
 MIN_TRACK_S = 10.0     # shortest track that enters the table
-ACCENT = {0: "#2f6fdb", 1: "#d9480f"}
 TEAM_ID = {0: "A", 1: "B"}
 
 MEASURED_KEYS = ("ball_wrong", "ball_total", "ball_found")
@@ -47,16 +47,11 @@ def load_measured(path: Path | None) -> dict[str, int] | None:
     m = json.loads(Path(path).read_text(encoding="utf-8"))
     return {k: int(m[k]) for k in MEASURED_KEYS} if all(k in m for k in MEASURED_KEYS) and m["ball_total"] > 0 else None
 
-# Labels that get the "experimental" badge when ReportOptions.experimental is set.
-EXPERIMENTAL_KEYS = ("possession", "passes", "short", "long", "lost", "sprints",
-                     "col_sprint", "col_pass", "col_recv", "col_lost")
-
 
 @dataclass(frozen=True)
 class ReportOptions:
     """Optional report behaviour. The defaults reproduce the broadcast report exactly.
 
-    experimental   badge on the pass / possession / sprint labels
     source_note    attribution text shown above the limits (URLs become links); None = no box
     speed_fn       (t, xy, fps) -> {"distance_m", "duration_s", "max_speed_ms"}; default stats.track_distance
     sprint_fn      (t, xy, fps) -> (count, metres); default _sprints (uses sprint_ms / sprint_min_s)
@@ -67,7 +62,6 @@ class ReportOptions:
     texts          per-language overrides of TEXT entries, e.g. {"en": {"title": "..."}}
     extra_limits   (tr, en) pairs appended to the limitations list
     """
-    experimental: bool = False
     source_note: str | None = None
     speed_fn: Callable[[np.ndarray, np.ndarray, float], dict[str, float]] | None = None
     sprint_fn: Callable[[np.ndarray, np.ndarray, float], tuple[int, float]] | None = None
@@ -94,7 +88,7 @@ TEXT: dict[str, dict[str, str]] = {
         "col_avg": "Ort. hız (km/s)", "col_max": "En yüksek (km/s)", "col_sprint": "Sprint",
         "col_pass": "Pas ver.", "col_recv": "Pas al.", "col_lost": "Kayıp",
         "poss_cov": "Topun sahibi bilinen kare: %{cov} ({n} kare)",
-        "radar_cap": "{t} sn: oyuncular (forma rengi; gri: hakem/kaleci) ve top (turuncu, görüntü izdüşümü ≈)",
+        "radar_cap": "{t} sn: oyuncular (takım rengi; sarı: hakem, gri: kaleci) ve top (turuncu, görüntü izdüşümü ≈)",
         "heat_cap": "Takım {t}: konum süresi (sn), 1 m hücre, ≈",
         "table_note": "{shown} iz gösteriliyor (≥ {min} sn). Hakem ve kaleci ('diğer') {other} iz tabloda yok. "
                       "Mesafe ve hız kamera hareketi + elle girilen homografiye dayanır (yaklaşık).",
@@ -106,9 +100,9 @@ TEXT: dict[str, dict[str, str]] = {
                  "kayma medyan {med} m, en çok {mx} m. Mesafe ve ısı haritası yaklaşıktır.",
         "lim_track": "İz bir oyuncu değildir: takip kopunca aynı oyuncu yeni numara alır; forma numarası okunmuyor.",
         "lim_team": "Takım ayrımı forma renginden; uzak oyuncularda gölge/ışık hatası olabilir. Kaleci ve hakem 'diğer'.",
-        "lim_pass": "Pas tespiti deneysel (sahiplik değişimi); havadaki uzun paslar ve kısa dokunuşlar kaçabilir.",
+        "lim_pass": "Pas tespiti sahiplik değişimine dayanır; havadaki uzun paslar ve kısa dokunuşlar kaçabilir.",
         "lim_gt": "Doğruluk ölçümü elle etiketli karelerde yapıldı; başka maça genellenemez.",
-        "experimental": "deneysel", "sec_source": "Kaynak",
+        "sec_source": "Kaynak",
         "none": "—",
     },
     "en": {
@@ -125,7 +119,7 @@ TEXT: dict[str, dict[str, str]] = {
         "col_avg": "Avg speed (km/h)", "col_max": "Top speed (km/h)", "col_sprint": "Sprints",
         "col_pass": "Passes", "col_recv": "Received", "col_lost": "Lost",
         "poss_cov": "Frames with a known ball owner: {cov}% ({n} frames)",
-        "radar_cap": "{t} s: players (kit colour; grey: referee/goalkeeper) and ball (orange, image projection ≈)",
+        "radar_cap": "{t} s: players (team colour; yellow: referee, grey: goalkeeper) and ball (orange, image projection ≈)",
         "heat_cap": "Team {t}: time spent (s), 1 m cells, ≈",
         "table_note": "{shown} tracks shown (≥ {min} s). {other} referee/goalkeeper ('other') tracks are not listed. "
                       "Distance and speed rely on camera motion plus hand-set homography (approximate).",
@@ -137,9 +131,9 @@ TEXT: dict[str, dict[str, str]] = {
                  "is {med} m median, {mx} m max. Distance and heat maps are approximate.",
         "lim_track": "A track is not a player: when tracking breaks the same player gets a new number; shirt numbers are not read.",
         "lim_team": "Teams come from kit colour; far players can be wrong under shadow/light shifts. Goalkeeper and referee are 'other'.",
-        "lim_pass": "Pass detection is experimental (possession change); long aerial passes and quick touches can be missed.",
+        "lim_pass": "Pass detection is based on possession change; long aerial passes and quick touches can be missed.",
         "lim_gt": "Accuracy was measured on hand-labelled frames; it does not generalise to other matches.",
-        "experimental": "experimental", "sec_source": "Source",
+        "sec_source": "Source",
         "none": "—",
     },
 }
@@ -199,24 +193,9 @@ def ensure_analysis(run: Path, points: Path | None) -> None:
     write_passes(run, detect_passes(run))
 
 
-def team_colors(run: Path) -> dict[int, str]:
-    """Shirt colour per team (appearance Lab median -> #rrggbb)."""
-    import cv2
-
-    tf = read_run_table(run, "team_frames")
-    ap = read_run_table(run, "appearance")
-    at = {(f, i): t for f, i, t in zip(tf["frame"], tf["track_id"], tf["team"])}
-    cols: dict[int, list] = {0: [], 1: []}
-    for f, i, lum, a, b in zip(ap["frame"], ap["track_id"], ap["L"], ap["a"], ap["b"]):
-        t = at.get((f, i))
-        if t in cols:
-            cols[t].append((lum, a, b))
-    out = {}
-    for t, v in cols.items():
-        lab = np.median(np.array(v), 0).astype(np.uint8).reshape(1, 1, 3) if v else np.array([[[128, 128, 128]]], np.uint8)
-        r, g, b = cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)[0, 0]
-        out[t] = f"#{int(r):02x}{int(g):02x}{int(b):02x}"
-    return out
+def team_colors(run: Path | None = None) -> dict[int, str]:
+    """Marker colour per team from the chosen palette (futbol.colors); `run` is kept for older callers."""
+    return dict(get_palette().fill)
 
 
 def collect(run: Path, options: ReportOptions | None = None) -> dict[str, Any]:
@@ -361,13 +340,15 @@ def radar_svg(d: dict[str, Any], run: Path,
     f0 = max(cand or by_f, key=lambda f: (len(by_f[f]), -abs(f - mid)))
     at = {(f, i): t for f, i, t in zip(tf["frame"], tf["track_id"], tf["team"])}
     dots = []
+    pal = get_palette()
+    roles = colour_roles(run)        # keeper grey / referee yellow
     for k in by_f[f0]:
         i = int(radar["track_id"][k])
         px, py = radar["px"][k], radar["py"][k]
         if not (-3 <= px <= L + 3 and -3 <= py <= W + 3):
             continue
         t = at.get((f0, i), d["team_of"].get(i, 2))
-        col = d["colors"].get(t, "#9aa3ad")
+        col = team_hex(t, roles.get(i, ""))
         dots.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="1.25" fill="{col}" stroke="#1f2933" stroke-width=".35"/>')
     # ball: project the image point onto the pitch with the homography
     hom = read_run_table(run, "homography")
@@ -393,8 +374,8 @@ def radar_svg(d: dict[str, Any], run: Path,
     if bx is not None:
         dots.append(f'<circle cx="{bx[0]:.1f}" cy="{bx[1]:.1f}" r=".95" fill="#f08c00" stroke="#1f2933" stroke-width=".3"/>')
     svg = (f'<svg viewBox="-3 -3 {L + 6} {W + 6}" class="radar" role="img" aria-label="radar">'
-           f'<rect x="-3" y="-3" width="{L + 6}" height="{W + 6}" rx="1.5" fill="#eef3ec"/>'
-           f'<g fill="none" stroke="#8a978a" stroke-width=".35">{_pitch_svg_lines()}</g>{"".join(dots)}</svg>')
+           f'<rect x="-3" y="-3" width="{L + 6}" height="{W + 6}" rx="1.5" fill="{pal.pitch_bg}"/>'
+           f'<g fill="none" stroke="{pal.pitch_line}" stroke-width=".35">{_pitch_svg_lines()}</g>{"".join(dots)}</svg>')
     return svg, f0 / fps
 
 
@@ -404,22 +385,23 @@ def heat_png(h: np.ndarray, color: str, px_per_m: int = 5) -> str:
 
     hh = cv2.resize(h / max(h.max(), 1e-9), (int(L * px_per_m), int(W * px_per_m)), interpolation=cv2.INTER_CUBIC)
     a = np.clip(hh, 0, 1) ** 0.6
-    base = np.array([238, 243, 236], float)
+    pal = get_palette()
+    base = np.array(pal.heat_base, float)
     rgb = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
     img = base[None, None, :] * (1 - a[..., None]) + np.array(rgb, float)[None, None, :] * a[..., None]
     img = img.astype(np.uint8)
     for ln in pitch_lines():
-        cv2.polylines(img, [(ln * px_per_m).astype(np.int32)], False, (150, 160, 150), 1, cv2.LINE_AA)
+        cv2.polylines(img, [(ln * px_per_m).astype(np.int32)], False, pal.heat_line, 1, cv2.LINE_AA)
     ok, buf = cv2.imencode(".png", cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
     return "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode()
 
 
 # ------------------------------------------------------------------------------------------- HTML
-EXP_CSS = (".exp{display:inline-block;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;"
+CSS = (".exp{display:inline-block;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;"
            "border:1px solid #f0c36d;background:#fff7e6;color:#8a5a00;border-radius:99px;padding:0 6px;margin-left:4px;vertical-align:middle}")
 
 CSS = """
-:root{--ink:#1f2933;--mute:#616e7c;--line:#e4e7eb;--bg:#f7f8fa;--card:#fff;--a:#2f6fdb;--b:#d9480f;--warn:#fff7e6;--warnl:#f0c36d}
+:root{--ink:#1f2933;--mute:#616e7c;--line:#e4e7eb;--bg:#f7f8fa;--card:#fff;--a:__A__;--b:__B__;--warn:#fff7e6;--warnl:#f0c36d}
 *{box-sizing:border-box}html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 .page{max-width:1120px;margin:18px auto;padding:20px 24px;background:#fff;border:1px solid var(--line);border-radius:10px}
@@ -464,9 +446,8 @@ def render(d: dict[str, Any], run: Path, lang: str, clip: str, measured: dict[st
     def T(key: str, **kw: Any) -> str:           # text lookup for this report's language, honours opt.texts
         return _T(key, lang, texts, **kw)
 
-    def lab(key: str) -> str:                    # label, with the "experimental" badge where requested
-        badge = f' <span class="exp">{T("experimental")}</span>' if opt.experimental and key in EXPERIMENTAL_KEYS else ""
-        return T(key) + badge
+    def lab(key: str) -> str:
+        return T(key)
 
     rep, rows = d["rep"], d["rows"]
     src = rep["source"]
@@ -478,6 +459,8 @@ def render(d: dict[str, Any], run: Path, lang: str, clip: str, measured: dict[st
     cov_frames = 100 * known / max(d["n_frames"], 1)
     team_name = {t: html.escape(texts[lang]["team_n"].format(n=TEAM_ID[t])) for t in (0, 1)}
     # shirt colour name (same source as names.py): "White Player1" -> "White"
+    pal = get_palette()
+    css = CSS.replace("__A__", pal.accent[0]).replace("__B__", pal.accent[1])
     pn = {t: next((r["name"].split(" Player")[0] for r in rows if r["team"] == t), "") for t in (0, 1)}
 
     def pct_text(v: float) -> str:               # Turkish writes the sign first: %63; English: 63%
@@ -493,14 +476,14 @@ def render(d: dict[str, Any], run: Path, lang: str, clip: str, measured: dict[st
               ("long", str(b["long"])), ("lost", str(b["lost"])),
               ("distance", f"{num(dist / 1000, 1, lang)} km"), ("sprints", str(spr))]
         lines = "".join(f'<div class="kpi"><span>{lab(k)}</span><span>{v}</span></div>' for k, v in kp)
-        return (f'<div class="tcard" style="border-top:3px solid {ACCENT[t]}"><h3><span class="sw" style="background:{d["colors"][t]}"></span>'
+        return (f'<div class="tcard" style="border-top:3px solid {pal.accent[t]}"><h3><span class="sw" style="background:{d["colors"][t]}"></span>'
                 f'{team_name[t]} <span class="cap" style="margin:0">{html.escape(pn[t])}</span></h3>{lines}</div>')
 
     def pct(v: float) -> str:
         return pct_text(v)
 
-    bar = (f'<div class="bar" role="img" aria-label="possession"><div style="width:{pa:.1f}%;background:{ACCENT[0]}">{pct(pa) if pa >= 8 else ""}</div>'
-           f'<div style="width:{100 - pa:.1f}%;background:{ACCENT[1]}">{pct(100 - pa) if 100 - pa >= 8 else ""}</div></div>')
+    bar = (f'<div class="bar" role="img" aria-label="possession"><div style="width:{pa:.1f}%;background:{pal.accent[0]}">{pct(pa) if pa >= 8 else ""}</div>'
+           f'<div style="width:{100 - pa:.1f}%;background:{pal.accent[1]}">{pct(100 - pa) if 100 - pa >= 8 else ""}</div></div>')
 
     body_rows, cur = [], None
     for r in rows:
@@ -517,7 +500,7 @@ def render(d: dict[str, Any], run: Path, lang: str, clip: str, measured: dict[st
 
     radar, t_radar = radar_svg(d, run, opt.ball_to_pitch)
     heats = "".join(
-        f'<figure style="margin:0"><img class="heat" alt="heat" src="{heat_png(d["heat"][t], ACCENT[t])}"/>'
+        f'<figure style="margin:0"><img class="heat" alt="heat" src="{heat_png(d["heat"][t], pal.fill[t])}"/>'
         f'<figcaption class="cap">{T("heat_cap", t=TEAM_ID[t])}</figcaption></figure>' for t in (0, 1))
 
     m = measured
@@ -535,7 +518,7 @@ def render(d: dict[str, Any], run: Path, lang: str, clip: str, measured: dict[st
                   if opt.source_note else "")
     return f"""<!DOCTYPE html>
 <html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(clip)} · {html.escape(texts[lang]["title"])}</title><style>{CSS}{EXP_CSS if opt.experimental else ""}</style></head><body><div class="page">
+<title>{html.escape(clip)} · {html.escape(texts[lang]["title"])}</title><style>{css}</style></head><body><div class="page">
 <header><div><h1>{T("title")}</h1><p class="sub">{T("subtitle")}</p>
 <div class="meta">{meta_html}</div></div></header>
 <div class="grid">
@@ -573,8 +556,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--lang", choices=LANGS, help="write only this language (default: both)")
     p.add_argument("--out", type=Path, help="output file; only with --lang")
     p.add_argument("--points", type=Path, help="homography points (default configs/homography/<clip>.yaml)")
+    add_palette_arg(p)
     p.add_argument("--measured", type=Path, help='json with {"ball_wrong", "ball_total", "ball_found"}; omitted: "not measured"')
     a = p.parse_args(argv)
+    set_palette(a.palette)
     if a.out and not a.lang:
         p.error("--out needs --lang")
     run = find_run(a.clip)

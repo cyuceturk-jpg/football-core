@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np, yaml
 sys.path.insert(0, str(Path(__file__).parent))
 import futbol.report as R
+from futbol.colors import add_palette_arg, set_palette
 import panorama_stats as PS
 from panorama_homography import make_model
 
@@ -20,9 +21,10 @@ ap.add_argument("--clip-name", help="label in the report header (default: stem o
 ap.add_argument("--config", default="configs/panorama.yaml")
 ap.add_argument("--points", default="configs/homography/panorama.yaml")
 ap.add_argument("--measured", type=Path)
+add_palette_arg(ap)
 ap.add_argument("--lang", choices=R.LANGS)
 ap.add_argument("--out", type=Path)
-a = ap.parse_args(); run = a.run
+a = ap.parse_args(); set_palette(a.palette); run = a.run
 
 pano = yaml.safe_load(open(a.config))["panorama"]; crop = pano["crop"]
 pts = yaml.safe_load(open(a.points))
@@ -36,7 +38,7 @@ bm = R.load_measured(a.measured)                      # labelled broadcast accur
 model = make_model(pts).fit(np.array([p["image"] for p in pts["points"]], float), np.array([p["pitch"] for p in pts["points"]], float))
 ball_to_pitch = lambda x, y: model.to_pitch(np.array([[x + crop[0], y + crop[1]]], float))[0]
 
-opts = R.ReportOptions(experimental=True, source_note=pano.get("source_note"), speed_fn=PS.track_speed, sprint_fn=PS.sprints,
+opts = R.ReportOptions(source_note=pano.get("source_note"), speed_fn=PS.track_speed, sprint_fn=PS.sprints,
                        sprint_ms=PS.SPRINT_MS, sprint_min_s=PS.SPRINT_S, ball_to_pitch=ball_to_pitch)
 d = R.collect(run, opts)
 d["drift_med"], d["drift_max"] = hom["loo_median_m"], hom["loo_max_m"]      # leave-one-out error, metres
@@ -57,7 +59,7 @@ tr = {
  "lim_gt": (f"Doğruluk ölçümü ayrı bir yayın görüntüsünde {bm['ball_total']} etiketli karede yapıldı (top {bm['ball_found']} doğru / {bm['ball_wrong']} yanlış / "
             f"{bm['ball_total'] - bm['ball_found'] - bm['ball_wrong']} yok); " if bm else "Etiketli doğruluk ölçümü verilmedi; ")
            + f"bu panorama için yalnız {n_chk} karelik görsel top kontrolü var. Oyuncu tespiti, takip ve takım ayrımı bu klipte etiketle doğrulanmadı.",
- "lim_pass": "Pas tespiti deneysel (sahiplik değişimi); yalnız güvenilir top karelerine dayanır, havadaki uzun paslar ve kısa dokunuşlar kaçabilir.",
+ "lim_pass": "Pas tespiti sahiplik değişimine dayanır; yalnız güvenilir top karelerine dayanır, havadaki uzun paslar ve kısa dokunuşlar kaçabilir.",
  "table_note": "{shown} iz gösteriliyor (≥ {min} sn). Hakem ve kaleci ('diğer') {other} iz tabloda yok. Mesafe ve hız, sabit kameradan silindirik homografiyle (varsayılan saha ölçüsü) hesaplandı, yaklaşıktır.",
 }
 en = {
@@ -69,7 +71,7 @@ en = {
  "lim_gt": (f"Accuracy was measured on {bm['ball_total']} labelled frames of a separate broadcast clip (ball {bm['ball_found']} correct / {bm['ball_wrong']} wrong / "
             f"{bm['ball_total'] - bm['ball_found'] - bm['ball_wrong']} empty); " if bm else "No labelled accuracy measurement was supplied; ")
            + f"for this panorama there is only a {n_chk}-frame visual ball check. Player detection, tracking and teams were not verified against labels on this clip.",
- "lim_pass": "Pass detection is experimental (possession change); it relies on trusted-ball frames only, long aerial passes and quick touches can be missed.",
+ "lim_pass": "Pass detection is based on possession change; it relies on trusted-ball frames only, long aerial passes and quick touches can be missed.",
  "table_note": "{shown} tracks shown (≥ {min} s). {other} referee/goalkeeper ('other') tracks are not listed. Distance and speed come from the fixed camera through a cylindrical homography (assumed pitch size), approximate.",
 }
 extra = (

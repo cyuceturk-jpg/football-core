@@ -45,6 +45,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from futbol.io.sink import read_run_table
+from futbol.colors import add_palette_arg, set_palette
 from futbol.names import player_names
 from futbol.touches import find_kinks, is_flyby, touch_owners
 
@@ -219,7 +220,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("run", type=Path)
     p.add_argument("--max-pass-s", type=float, default=4.0)
     p.add_argument("--min-spell-s", type=float, default=0.08)
+    add_palette_arg(p)
     a = p.parse_args(argv)
+    set_palette(a.palette)
     ev = detect_passes(a.run, a.max_pass_s, min_spell_s=a.min_spell_s)
     print(json.dumps(write_passes(a.run, ev), ensure_ascii=False))
     for e in ev:
