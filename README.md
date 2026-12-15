@@ -47,8 +47,8 @@ Defaults are in `configs/default.yaml`; `futbol-bench --help` lists every option
 Pitch metres need a homography: a YAML file with 4+ image points matched to pitch coordinates, placed at `configs/homography/<clip>.yaml` (format: `src/futbol/radar.py`).
 
 ```bash
-futbol-report <clip> --lang en                          # runs/<run>/match_report.html
-futbol-report <clip> --lang en --measured measured.json # adds your own accuracy numbers
+futbol-report <clip>                                    # runs/<run>/match_report.en.html + match_report.tr.html
+futbol-report <clip> --lang en --measured measured.json # one language only; adds your own accuracy numbers
 ```
 
 `measured.json` is optional: `{"ball_wrong": 2, "ball_total": 35, "ball_found": 30}`. Without it, the report says the ball accuracy was not measured.

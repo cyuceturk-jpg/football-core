@@ -47,8 +47,8 @@ Varsayılanlar `configs/default.yaml` içinde; `futbol-bench --help` tüm seçen
 Saha metresi için homografi gerekir: görüntüdeki 4+ noktanın saha koordinatlarıyla eşlendiği bir YAML, `configs/homography/<klip>.yaml` yoluna konur (biçim: `src/futbol/radar.py`).
 
 ```bash
-futbol-report <klip> --lang tr                          # runs/<koşu>/match_report.html
-futbol-report <klip> --lang tr --measured measured.json # kendi doğruluk sayılarını ekler
+futbol-report <klip>                                    # runs/<koşu>/match_report.en.html + match_report.tr.html
+futbol-report <klip> --lang tr --measured measured.json # yalnız tek dil; kendi doğruluk sayılarını ekler
 ```
 
 `measured.json` isteğe bağlıdır: `{"ball_wrong": 2, "ball_total": 35, "ball_found": 30}`. Verilmezse rapor top doğruluğunun ölçülmediğini yazar.

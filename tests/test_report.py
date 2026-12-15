@@ -21,10 +21,10 @@ def test_sprint_counts_only_long_fast_runs():
 
 def test_texts_are_in_one_dictionary_for_both_languages():
     assert set(TEXT["tr"]) == set(TEXT["en"])      # her anahtar iki dilde de var
-    html_ = T("poss_cov", cov=63, n=470)
-    assert 'class="tr"' in html_ and 'class="en"' in html_
+    assert "63" in T("poss_cov", "tr", cov=63, n=470) and "Frames with" in T("poss_cov", "en", cov=63, n=470)
+    assert "<span" not in T("poss_cov", "en", cov=63, n=470)       # one language per file, no span pairs
     assert num(12.34, 1, "tr") == "12,3" and num(12.34, 1, "en") == "12.3"
-    assert "0,4" in T("lim_h", med=0.4, mx=3.5) and "0.4" in T("lim_h", med=0.4, mx=3.5)
+    assert "0,4" in T("lim_h", "tr", med=0.4, mx=3.5) and "0.4" in T("lim_h", "en", med=0.4, mx=3.5)
 
 
 def test_measured_is_read_from_json_or_reported_as_not_measured(tmp_path):
@@ -35,8 +35,8 @@ def test_measured_is_read_from_json_or_reported_as_not_measured(tmp_path):
     ok = tmp_path / "m.json"
     ok.write_text(json.dumps({"ball_wrong": 3, "ball_total": 50, "ball_found": 40}))
     assert load_measured(ok) == {"ball_wrong": 3, "ball_total": 50, "ball_found": 40}
-    assert "6%" in T("lim_ball", wrong=6, w=3, n=50, f=40) and "50" in T("lim_ball", wrong=6, w=3, n=50, f=40)
-    assert "not measured" in T("lim_ball_none")
+    assert "6%" in T("lim_ball", "en", wrong=6, w=3, n=50, f=40) and "50" in T("lim_ball", "en", wrong=6, w=3, n=50, f=40)
+    assert "not measured" in T("lim_ball_none", "en")
 
 
 def test_report_options_defaults_keep_broadcast_behaviour_and_texts_are_not_mutated():
@@ -47,7 +47,7 @@ def test_report_options_defaults_keep_broadcast_behaviour_and_texts_are_not_muta
     before = TEXT["en"]["title"]
     m = merged_texts(ReportOptions(texts={"en": {"title": "Custom"}}))
     assert m["en"]["title"] == "Custom" and TEXT["en"]["title"] == before and m["tr"] == TEXT["tr"]
-    assert "Custom" in T("title", texts=m)
+    assert "Custom" in T("title", "en", m)
 
 
 def test_linkify_escapes_and_keeps_trailing_punctuation_outside_the_link():
@@ -55,3 +55,10 @@ def test_linkify_escapes_and_keeps_trailing_punctuation_outside_the_link():
     out = linkify("See <b> (https://example.org/a/b), and https://example.org/c.")
     assert '<a href="https://example.org/a/b">' in out and '<a href="https://example.org/c">' in out
     assert "&lt;b&gt;" in out and "),</a>" not in out
+
+
+def test_build_report_refuses_one_file_name_for_two_languages(tmp_path):
+    import pytest
+    from futbol.report import build_report
+    with pytest.raises(ValueError):
+        build_report(tmp_path, out=tmp_path / "r.html")

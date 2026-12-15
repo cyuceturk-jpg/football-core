@@ -54,13 +54,13 @@ if __name__ == "__main__":
     for r in old:
         m = (tid == int(r["track_id"])) & inside; d = track_speed(t[m], xy[m], fps); n, sm = sprints(t[m], xy[m], fps)
         raw.append(3.6 * raw_max(t[m], xy[m]))
-        new.append({**r, "distance_m_yaklasik": round(d["distance_m"], 1), "avg_speed_kmh_yaklasik": round(3.6 * d["distance_m"] / max(d["duration_s"], 1e-6), 1),
-                    "max_speed_kmh_yaklasik": round(3.6 * d["max_speed_ms"], 1), "max_step_kmh": round(3.6 * d["max_step_ms"], 1), "sprints": n, "sprint_m": round(sm, 1)})
+        new.append({**r, "distance_m_approx": round(d["distance_m"], 1), "avg_speed_kmh_approx": round(3.6 * d["distance_m"] / max(d["duration_s"], 1e-6), 1),
+                    "max_speed_kmh_approx": round(3.6 * d["max_speed_ms"], 1), "max_step_kmh": round(3.6 * d["max_step_ms"], 1), "sprints": n, "sprint_m": round(sm, 1)})
     with open(run / "player_stats.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(new[0])); w.writeheader(); w.writerows(new)
     dist = lambda a: dict(n=len(a), median=round(float(np.median(a)), 1), p90=round(float(np.percentile(a, 90)), 1), max=round(float(max(a)), 1),
                           over25=int(sum(x > 25.2 for x in a)), over30=int(sum(x > 30 for x in a)))
-    o = [float(r["max_speed_kmh_yaklasik"]) for r in old]; nw = [r["max_speed_kmh_yaklasik"] for r in new]; ns = [r["max_step_kmh"] for r in new]
+    o = [float(r["max_speed_kmh_approx"]) for r in old]; nw = [r["max_speed_kmh_approx"] for r in new]; ns = [r["max_step_kmh"] for r in new]
     out = {"unit": "km/h, top speed per track", "raw_unsmoothed_unfiltered": dist(raw), "old_smoothed_cap43": dist(o), "new_step_peak_cap36": dist(ns), "new_sustained_1s": dist(nw),
            "tracks_changed_step_peak": int(sum(abs(a - b) > 0.05 for a, b in zip(o, ns))), "sprints_total": int(sum(r["sprints"] for r in new)),
            "tracks_with_sprint": int(sum(r["sprints"] > 0 for r in new)), "sprint_def": "smoothed speed >= 25.2 km/h for >= 1 s"}

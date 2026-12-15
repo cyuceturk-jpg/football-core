@@ -41,7 +41,7 @@ def test_detect_passes_end_to_end(tmp_path):
     ev = detect_passes(tmp_path)
     assert [(e["from_track"], e["to_track"], e["result"], e["length"]) for e in ev] == [
         (1, 2, "isabetli_pas", "kisa"), (2, 3, "top_kaybi", "uzun")]
-    assert ev[0]["distance_m_yaklasik"] == 15.0 and ev[1]["distance_m_yaklasik"] == 40.0
+    assert ev[0]["distance_m_approx"] == 15.0 and ev[1]["distance_m_approx"] == 40.0
     s = write_passes(tmp_path, ev)
     assert s["by_result"] == {"isabetli_pas": 1, "top_kaybi": 1} and (tmp_path / "passes.csv").exists()
 

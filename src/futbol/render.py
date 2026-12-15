@@ -222,7 +222,7 @@ def render_run(run_dir: str | Path, video: str | Path | None = None, out: str | 
                 pa_, pb_ = P(*a_), P(*b_)
                 cv2.arrowedLine(img, pa_, pb_, (0, 0, 0), 4, cv2.LINE_AA, tipLength=0.08)
                 cv2.arrowedLine(img, pa_, pb_, col, 2, cv2.LINE_AA, tipLength=0.08)
-                dist = e.get("distance_m_yaklasik")
+                dist = e.get("distance_m_approx")
                 who = [names.get(int(e[k]), str(e[k])) for k in ("from_track", "to_track")]
                 label = f"{who[0]} > {who[1]}: " + ("pas" if e["result"] == "isabetli_pas" else "kayip" if e["result"] == "top_kaybi" else "?") + \
                     (f" ~{dist:.0f} m {e['length']}" if dist is not None else "")

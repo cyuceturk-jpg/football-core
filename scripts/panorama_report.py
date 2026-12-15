@@ -1,6 +1,7 @@
 """HTML match report for a fixed-panorama run, built on futbol.report through ReportOptions (nothing is patched).
 Usage: python scripts/panorama_report.py runs/panorama [--clip-name NAME] [--config configs/panorama.yaml]
            [--points configs/homography/panorama.yaml] [--measured measured.json] [--lang en] [--out FILE]
+Writes match_report.en.html and match_report.tr.html in the run folder; --lang writes one language (--out only with --lang).
 Needs in the run folder: radar (panorama_radar.py), passes (futbol.passes), player_stats_v1.csv + speed tables
 (panorama_stats.py), homography_points.json (panorama_homography.py) and ball_check.json (panorama_ball_check.py).
 --measured: optional {"ball_wrong", "ball_total", "ball_found"} of a labelled clip (same file as `futbol-report`);
@@ -19,7 +20,7 @@ ap.add_argument("--clip-name", help="label in the report header (default: stem o
 ap.add_argument("--config", default="configs/panorama.yaml")
 ap.add_argument("--points", default="configs/homography/panorama.yaml")
 ap.add_argument("--measured", type=Path)
-ap.add_argument("--lang", choices=R.LANGS, default="en")
+ap.add_argument("--lang", choices=R.LANGS)
 ap.add_argument("--out", type=Path)
 a = ap.parse_args(); run = a.run
 
@@ -84,6 +85,9 @@ extra = (
 opts = dataclasses.replace(opts, texts={"tr": tr, "en": en}, extra_limits=extra)
 # the ball accuracy line of this report is the visual check of this clip (trusted picks, all correct)
 measured = {"ball_wrong": 0, "ball_total": n_tr, "ball_found": n_tr}
-page = R.render(d, run, a.lang, clip, measured, opts)
-out = a.out or run / "match_report.html"
-out.write_text(page, encoding="utf-8"); print(out, len(page))
+if a.out and not a.lang:
+    ap.error("--out needs --lang")
+for lg in ([a.lang] if a.lang else R.LANGS):
+    out = a.out or run / f"match_report.{lg}.html"
+    page = R.render(d, run, lg, clip, measured, opts)
+    out.write_text(page, encoding="utf-8"); print(out, len(page))

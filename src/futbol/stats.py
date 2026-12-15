@@ -137,11 +137,11 @@ def compute_stats(run_dir: str | Path, smooth_s: float = 1.0, min_track_s: float
         team = int(vals[np.argmax(cnt)])
         if d["duration_s"] < min_track_s:
             continue
-        rows.append({"track_id": int(i), "oyuncu": names.get(int(i), f"iz {int(i)}"), "team": {0: "A", 1: "B", 2: "diger", -1: "?"}[team],
+        rows.append({"track_id": int(i), "player": names.get(int(i), f"iz {int(i)}"), "team": {0: "A", 1: "B", 2: "diger", -1: "?"}[team],
                      "duration_s": round(d["duration_s"], 1),
-                     "distance_m_yaklasik": round(d["distance_m"], 1),
-                     "avg_speed_kmh_yaklasik": round(3.6 * d["distance_m"] / max(d["duration_s"], 1e-6), 1),
-                     "max_speed_kmh_yaklasik": round(3.6 * d["max_speed_ms"], 1)})
+                     "distance_m_approx": round(d["distance_m"], 1),
+                     "avg_speed_kmh_approx": round(3.6 * d["distance_m"] / max(d["duration_s"], 1e-6), 1),
+                     "max_speed_kmh_approx": round(3.6 * d["max_speed_ms"], 1)})
         h = heatmap(xy[m], 1.0 / fps)
         if team in team_heat:
             team_heat[team] += h
@@ -167,10 +167,10 @@ def compute_stats(run_dir: str | Path, smooth_s: float = 1.0, min_track_s: float
     by_team: dict[str, list[float]] = {}
     for r in rows:
         if r["duration_s"] >= 20:
-            by_team.setdefault(r["team"], []).append(r["distance_m_yaklasik"] / r["duration_s"])
+            by_team.setdefault(r["team"], []).append(r["distance_m_approx"] / r["duration_s"])
     summary = {"tracks": len(rows), "smooth_s": smooth_s,
-               "m_per_s_median_by_team(>=20 sn izler)": {k: round(float(np.median(v)), 2) for k, v in by_team.items()},
-               "not": "YAKLASIK: homografi tahmini noktalara dayanir; iz != oyuncu"}
+               "m_per_s_median_by_team_tracks_20s_plus": {k: round(float(np.median(v)), 2) for k, v in by_team.items()},
+               "note": "APPROXIMATE: homography estimate from hand-set points; a track is not a player"}
     (run_dir / "stats_summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False))
     return summary
 

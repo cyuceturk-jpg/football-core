@@ -180,7 +180,7 @@ def detect_passes(run_dir: str | Path, max_pass_s: float = 4.0, long_m: float = 
             "from_player": names.get(a["owner"], f"iz {a['owner']}"),
             "to_player": names.get(b["owner"], f"iz {b['owner']}"),
             "from_team": TEAM_NAME[tm_a], "to_team": TEAM_NAME[tm_b], "result": classify(tm_a, tm_b),
-            "distance_m_yaklasik": round(dist, 1) if dist is not None else None,
+            "distance_m_approx": round(dist, 1) if dist is not None else None,
             "length": ("uzun" if dist >= long_m else "kisa") if dist is not None else None,
             "from_x": fa[0] if fa else None, "from_y": fa[1] if fa else None,
             "to_x": fb[0] if fb else None, "to_y": fb[1] if fb else None,
@@ -192,7 +192,7 @@ def write_passes(run_dir: str | Path, events: list[dict[str, Any]]) -> dict[str,
     run_dir = Path(run_dir)
     cols = ["t_start", "t_end", "frame_start", "frame_end", "from_track", "to_track", "from_player",
             "to_player", "from_team", "to_team",
-            "result", "distance_m_yaklasik", "length"]
+            "result", "distance_m_approx", "length"]
     with open(run_dir / "passes.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
         w.writeheader()
@@ -223,7 +223,7 @@ def main(argv: list[str] | None = None) -> None:
     print(json.dumps(write_passes(a.run, ev), ensure_ascii=False))
     for e in ev:
         print(f"  {e['t_start']:6.2f}-{e['t_end']:6.2f} sn  {e['from_player']} -> {e['to_player']}  "
-              f"(iz {e['from_track']} -> {e['to_track']})  {e['result']:13s} {e['distance_m_yaklasik']} m {e['length']}")
+              f"(iz {e['from_track']} -> {e['to_track']})  {e['result']:13s} {e['distance_m_approx']} m {e['length']}")
 
 
 if __name__ == "__main__":

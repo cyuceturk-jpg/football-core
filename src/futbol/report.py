@@ -4,12 +4,12 @@
 bir kare, takım ısı haritaları ve "bilinen sınırlar" kutusu. Tüm sayılar koşu tablolarından hesaplanır;
 radar/pas yoksa üretilir (homografi noktaları `configs/homography/<klip>.yaml`).
 
-Metinler `TEXT` sözlüğünde tek yerde (TR/EN). HTML iki dili birlikte taşır, sağ üstteki düğme dili
-değiştirir (JS yoksa varsayılan dil görünür; yazdırma görünen dili basar).
+Metinler `TEXT` sözlüğünde tek yerde (TR/EN). Her dosya tek bir dili basar: `match_report.en.html` ve
+`match_report.tr.html` (dil düğmesi ve JS yok); yazdırma A4 tek sayfa.
 
 Kullanım:
-    futbol-report my_clip                        # klibin en yeni koşusu -> runs/<koşu>/match_report.html
-    futbol-report runs/<koşu> --lang en --measured measured.json   # accuracy json optional
+    futbol-report my_clip                        # en yeni koşu -> runs/<koşu>/match_report.en.html + match_report.tr.html
+    futbol-report runs/<koşu> --lang en --measured measured.json   # tek dil; accuracy json optional
 UYARI: veri yayın görüntüsünden (yalnız Ar-Ge); metre değerleri YAKLAŞIKTIR, "iz" bir oyuncu değildir.
 """
 
@@ -111,7 +111,7 @@ TEXT: dict[str, dict[str, str]] = {
         "lim_data": "Bu rapor yalnız Ar-Ge içindir: yayın görüntüsü ve eğitim verisi lisansı ticari kullanıma açık değildir.",
         "lim_gt": "Doğruluk ölçümü 40 elle etiketli karede yapıldı; başka maça genellenemez.",
         "experimental": "deneysel", "sec_source": "Kaynak",
-        "none": "—", "lang": "EN",
+        "none": "—",
     },
     "en": {
         "title": "Match Report (skeleton)",
@@ -144,7 +144,7 @@ TEXT: dict[str, dict[str, str]] = {
         "lim_data": "R&D use only: broadcast footage and training-data licences do not allow commercial use.",
         "lim_gt": "Accuracy was measured on 40 hand-labelled frames; it does not generalise to other matches.",
         "experimental": "experimental", "sec_source": "Source",
-        "none": "—", "lang": "TR",
+        "none": "—",
     },
 }
 LANGS = ("tr", "en")
@@ -157,20 +157,11 @@ def num(v: float | None, d: int = 0, lang: str = "tr") -> str:
     return s.replace(".", ",") if lang == "tr" else s
 
 
-def bi(fn) -> str:
-    """fn(lang) -> metin; iki dil için <span> çifti."""
-    return "".join(f'<span class="{lg}">{html.escape(str(fn(lg)))}</span>' for lg in LANGS)
-
-
-def T(key: str, texts: dict[str, dict[str, str]] | None = None, **kw: Any) -> str:
-    """Both-language span pair for TEXT[key]; `texts` replaces the table (see merged_texts)."""
-    table = texts or TEXT
-
-    def one(lg: str) -> str:
-        args = {k: (num(v, 1 if isinstance(v, float) else 0, lg) if isinstance(v, (int, float)) else v)
-                for k, v in kw.items()}
-        return table[lg][key].format(**args)
-    return bi(one)
+def T(key: str, lang: str = "en", texts: dict[str, dict[str, str]] | None = None, **kw: Any) -> str:
+    """HTML-escaped TEXT[lang][key] with numbers formatted for `lang`; `texts` replaces the table (see merged_texts)."""
+    args = {k: (num(v, 1 if isinstance(v, float) else 0, lang) if isinstance(v, (int, float)) else v)
+            for k, v in kw.items()}
+    return html.escape((texts or TEXT)[lang][key].format(**args))
 
 
 _T = T
@@ -435,14 +426,12 @@ CSS = """
 :root{--ink:#1f2933;--mute:#616e7c;--line:#e4e7eb;--bg:#f7f8fa;--card:#fff;--a:#2f6fdb;--b:#d9480f;--warn:#fff7e6;--warnl:#f0c36d}
 *{box-sizing:border-box}html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
-html[lang=tr] .en,html[lang=en] .tr{display:none}
 .page{max-width:1120px;margin:18px auto;padding:20px 24px;background:#fff;border:1px solid var(--line);border-radius:10px}
 header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid var(--ink);padding-bottom:10px;margin-bottom:12px}
 h1{font-size:22px;margin:0 0 2px;letter-spacing:-.01em}.sub{color:var(--mute);margin:0}
 .badge{display:inline-block;font-size:10.5px;font-weight:600;border:1px solid var(--warnl);background:var(--warn);color:#8a5a00;border-radius:99px;padding:2px 9px;margin-left:8px;vertical-align:middle}
 .meta{display:grid;grid-template-columns:repeat(5,auto);gap:4px 18px;font-size:12px;color:var(--mute);margin-top:6px}
 .meta b{display:block;color:var(--ink);font-size:13px;font-weight:600}
-button#lang{font:600 12px inherit;border:1px solid var(--line);background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;color:var(--ink)}
 h2{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--mute);margin:0 0 8px;font-weight:700}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch}
 section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px;break-inside:avoid}
@@ -467,18 +456,18 @@ svg.radar,img.heat{width:100%;display:block;border-radius:6px}
 .limits ul{margin:0;padding-left:18px;columns:2;column-gap:28px}.limits li{margin:0 0 4px;break-inside:avoid}
 footer{color:var(--mute);font-size:10.5px;margin-top:4px}
 @page{size:A4 portrait;margin:6mm}
-@media print{body{background:#fff}.page{margin:0;border:0;padding:0;width:1060px;max-width:none;zoom:.67}button#lang{display:none}
+@media print{body{background:#fff}.page{margin:0;border:0;padding:0;width:1060px;max-width:none;zoom:.67}
 td,th{padding:1.5px 5px}.limits ul{columns:2}}
 """
 
 
-def render(d: dict[str, Any], run: Path, default_lang: str, clip: str, measured: dict[str, int] | None = None,
+def render(d: dict[str, Any], run: Path, lang: str, clip: str, measured: dict[str, int] | None = None,
            options: ReportOptions | None = None) -> str:
     opt = options or ReportOptions()
     texts = merged_texts(opt)
 
-    def T(key: str, **kw: Any) -> str:           # text lookup that honours opt.texts
-        return _T(key, texts=texts, **kw)
+    def T(key: str, **kw: Any) -> str:           # text lookup for this report's language, honours opt.texts
+        return _T(key, lang, texts, **kw)
 
     def lab(key: str) -> str:                    # label, with the "experimental" badge where requested
         badge = f' <span class="exp">{T("experimental")}</span>' if opt.experimental and key in EXPERIMENTAL_KEYS else ""
@@ -492,9 +481,12 @@ def render(d: dict[str, Any], run: Path, default_lang: str, clip: str, measured:
     pa = 100 * own[0] / known if known else 0.0
     cov = 100 * known / max(d["n_ball"], 1) if d["n_ball"] else 0.0
     cov_frames = 100 * known / max(d["n_frames"], 1)
-    team_name = {t: bi(lambda lg, t=t: texts[lg]["team_n"].format(n=TEAM_ID[t])) for t in (0, 1)}
+    team_name = {t: html.escape(texts[lang]["team_n"].format(n=TEAM_ID[t])) for t in (0, 1)}
     # forma rengi adı (Türkçe, names.py ile aynı kaynak): "Beyaz Player1" -> "Beyaz"
     pn = {t: next((r["name"].split(" Player")[0] for r in rows if r["team"] == t), "") for t in (0, 1)}
+
+    def pct_text(v: float) -> str:               # Turkish writes the sign first: %63; English: 63%
+        return f"%{v:.0f}" if lang == "tr" else f"{v:.0f}%"
 
     def tcard(t: int) -> str:
         b = d["by_team"][t]
@@ -502,19 +494,15 @@ def render(d: dict[str, Any], run: Path, default_lang: str, clip: str, measured:
         dist = sum(r["dist"] for r in tr)
         spr = sum(r["sprints"] for r in tr)
         pp = 100 * own[t] / known if known else 0
-        kp = [("possession", f"%{num(pp, 0, 'tr')}", f"{num(pp, 0, 'en')}%"),
-              ("passes", str(b["ok"]), str(b["ok"])), ("short", str(b["short"]), str(b["short"])),
-              ("long", str(b["long"]), str(b["long"])), ("lost", str(b["lost"]), str(b["lost"])),
-              ("distance", f"{num(dist / 1000, 1, 'tr')} km", f"{num(dist / 1000, 1, 'en')} km"),
-              ("sprints", str(spr), str(spr))]
-        lines = "".join(
-            f'<div class="kpi"><span>{lab(k)}</span><span><span class="tr">{a}</span><span class="en">{e}</span></span></div>'
-            for k, a, e in kp)
+        kp = [("possession", pct_text(pp)), ("passes", str(b["ok"])), ("short", str(b["short"])),
+              ("long", str(b["long"])), ("lost", str(b["lost"])),
+              ("distance", f"{num(dist / 1000, 1, lang)} km"), ("sprints", str(spr))]
+        lines = "".join(f'<div class="kpi"><span>{lab(k)}</span><span>{v}</span></div>' for k, v in kp)
         return (f'<div class="tcard" style="border-top:3px solid {ACCENT[t]}"><h3><span class="sw" style="background:{d["colors"][t]}"></span>'
                 f'{team_name[t]} <span class="cap" style="margin:0">{html.escape(pn[t])}</span></h3>{lines}</div>')
 
     def pct(v: float) -> str:
-        return f'<span class="tr">%{v:.0f}</span><span class="en">{v:.0f}%</span>'
+        return pct_text(v)
 
     bar = (f'<div class="bar" role="img" aria-label="possession"><div style="width:{pa:.1f}%;background:{ACCENT[0]}">{pct(pa) if pa >= 8 else ""}</div>'
            f'<div style="width:{100 - pa:.1f}%;background:{ACCENT[1]}">{pct(100 - pa) if 100 - pa >= 8 else ""}</div></div>')
@@ -524,8 +512,8 @@ def render(d: dict[str, Any], run: Path, default_lang: str, clip: str, measured:
         if r["team"] != cur:
             cur = r["team"]
             body_rows.append(f'<tr class="team"><td colspan="9"><span class="sw" style="background:{d["colors"][cur]}"></span> {team_name[cur]}</td></tr>')
-        cells = [html.escape(r["name"]), bi(lambda lg, v=r["dist"]: num(v, 0, lg)), bi(lambda lg, v=r["dur"]: num(v, 0, lg)),
-                 bi(lambda lg, v=r["avg"]: num(v, 1, lg)), bi(lambda lg, v=r["vmax"]: num(v, 1, lg)),
+        cells = [html.escape(r["name"]), num(r["dist"], 0, lang), num(r["dur"], 0, lang),
+                 num(r["avg"], 1, lang), num(r["vmax"], 1, lang),
                  str(r["sprints"]), str(r["given"]), str(r["recv"]), str(r["lost"])]
         body_rows.append("<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
     heads = ["col_player", "col_dist", "col_time", "col_avg", "col_max", "col_sprint", "col_pass", "col_recv", "col_lost"]
@@ -543,19 +531,18 @@ def render(d: dict[str, Any], run: Path, default_lang: str, clip: str, measured:
     limits = [ball_limit,
               (T("lim_h", med=d["drift_med"], mx=d["drift_max"]) if d["drift_med"] is not None else ""),
               T("lim_track"), T("lim_team"), T("lim_pass"), (T("lim_gt") if m else ""), T("lim_data"),
-              *[bi(lambda lg, e=e: e[0 if lg == "tr" else 1]) for e in opt.extra_limits]]
+              *[html.escape(e[0 if lang == "tr" else 1]) for e in opt.extra_limits]]
     dur = rep.get("video_s", d["n_frames"] / d["fps"])
     meta = [("clip", clip), ("duration", f"{dur:.0f} s"), ("resolution", f'{src["width"]}×{src["height"]} @ {src["fps"]:.0f}'),
             ("model", model), ("generated", __import__("time").strftime("%Y-%m-%d"))]
     meta_html = "".join(f"<div>{T(k)}<b>{html.escape(v)}</b></div>" for k, v in meta)
     source_box = (f'<section class="source"><h2>{T("sec_source")}</h2><p style="margin:0">{linkify(opt.source_note)}</p></section>'
                   if opt.source_note else "")
-    i18n_json = json.dumps({lg: TEXT[lg]["lang"] for lg in LANGS})
     return f"""<!DOCTYPE html>
-<html lang="{default_lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(clip)} · {html.escape(texts[default_lang]["title"])}</title><style>{CSS}{EXP_CSS if opt.experimental else ""}</style></head><body><div class="page">
+<html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{html.escape(clip)} · {html.escape(texts[lang]["title"])}</title><style>{CSS}{EXP_CSS if opt.experimental else ""}</style></head><body><div class="page">
 <header><div><h1>{T("title")}<span class="badge">{T("badge")}</span></h1><p class="sub">{T("subtitle")}</p>
-<div class="meta">{meta_html}</div></div><button id="lang" type="button" onclick="var h=document.documentElement;h.lang=h.lang=='tr'?'en':'tr';this.textContent=({i18n_json})[h.lang]">{texts[default_lang]["lang"]}</button></header>
+<div class="meta">{meta_html}</div></div></header>
 <div class="grid">
 <section><h2>{T("sec_teams")}</h2>{bar}<div class="teams">{tcard(0)}{tcard(1)}</div>
 <p class="cap">{T("poss_cov", cov=round(cov_frames), n=known)}</p></section>
@@ -567,26 +554,37 @@ def render(d: dict[str, Any], run: Path, default_lang: str, clip: str, measured:
 <footer>futbol-report · {html.escape(run.name)}</footer></div></body></html>"""
 
 
-def build_report(run: Path, out: Path | None = None, lang: str = "tr", points: Path | None = None,
-                 measured: Path | None = None, options: ReportOptions | None = None) -> Path:
+def build_report(run: Path, out: Path | None = None, lang: str | None = None, points: Path | None = None,
+                 measured: Path | None = None, options: ReportOptions | None = None) -> list[Path]:
+    """Writes `match_report.<lang>.html` for each language (both when `lang` is None); returns the paths.
+    `out` (a file name) is only valid together with `lang`."""
+    if out is not None and lang is None:
+        raise ValueError("out needs lang: one file name cannot hold two languages")
     ensure_analysis(run, points)
     d = collect(run, options)
     clip = Path(d["rep"]["video"]).stem
-    out = out or run / "match_report.html"
-    out.write_text(render(d, run, lang, clip, load_measured(measured), options), encoding="utf-8")
-    return out
+    m = load_measured(measured)
+    paths = []
+    for lg in ([lang] if lang else LANGS):
+        path = out or run / f"match_report.{lg}.html"
+        path.write_text(render(d, run, lg, clip, m, options), encoding="utf-8")
+        paths.append(path)
+    return paths
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(description="Tek sayfalık HTML maç raporu (TR/EN)")
+    p = argparse.ArgumentParser(description="Tek sayfalık HTML maç raporu: match_report.en.html + match_report.tr.html")
     p.add_argument("clip", help="klip adı (ör. my_clip) ya da koşu klasörü")
-    p.add_argument("--lang", choices=LANGS, default="tr")
-    p.add_argument("--out", type=Path)
+    p.add_argument("--lang", choices=LANGS, help="yalnız bu dili üret (varsayılan: ikisi)")
+    p.add_argument("--out", type=Path, help="çıktı dosyası; yalnız --lang ile")
     p.add_argument("--points", type=Path, help="homografi noktaları (varsayılan configs/homography/<klip>.yaml)")
     p.add_argument("--measured", type=Path, help='json with {"ball_wrong", "ball_total", "ball_found"}; omitted: "not measured"')
     a = p.parse_args(argv)
+    if a.out and not a.lang:
+        p.error("--out needs --lang")
     run = find_run(a.clip)
-    print(build_report(run, a.out, a.lang, a.points, a.measured))
+    for path in build_report(run, a.out, a.lang, a.points, a.measured):
+        print(path)
 
 
 if __name__ == "__main__":
