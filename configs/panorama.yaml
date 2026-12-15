@@ -1,0 +1,29 @@
+# Fixed 4096x1084 panorama (example clip). Separate from the broadcast default.yaml.
+# Config.load ignores the top-level `panorama:` block; scripts/panorama_run.py reads it.
+# New camera: copy this file, change crop, tile, pitch_polygon and the tracker block (README, "Supported camera types").
+panorama:
+  # x0, y0, x1, y1 in the panorama. 150..770 covers the near touchline (feet reach y~740); the
+  # first probe cropped at 690 and cut players running on the near line.
+  crop: [0, 150, 4096, 770]
+  tile: [768, 620]              # one row of native-scale tiles, about the model input size
+  # Pitch polygon, panorama pixels. Grass mask alone cannot separate pitch from trees and the lettering
+  # turf (it is all green), so the far side follows the mask top edge, the others follow the white
+  # touchlines/goal lines, pushed ~20 px outward so players on the line stay in. Check scripts/panorama_polygon.py preview.
+  pitch_polygon: [[1150, 160], [2900, 168], [3970, 564], [2100, 736], [90, 608]]
+  polygon_tol_px: 0
+  # Attribution box of the HTML report (scripts/panorama_report.py). URLs become links. Remove the key for no box.
+  source_note: >-
+    Demo footage: one panoramic match video from SoccerTrack v2 (Scott, Uchida, Kuroda, Kim, Fujii, 2025;
+    https://huggingface.co/datasets/atomscott/soccertrack-v2), licensed under CC BY 4.0
+    (https://creativecommons.org/licenses/by/4.0/). Changes: a 45-second excerpt, cropped to the pitch area, with
+    detection, tracking and statistics overlays added. Only the video was used; the dataset's annotations and code were not used.
+
+# Tracker reviewed for this clip (fixed camera, ~22 players, 25 fps). Replay sweep on cached detections:
+# broadcast defaults (1.5 s / 0.35 / 0.35): 47 tracks, 12 shorter than 1 s; lost_seconds 3 alone: same;
+# lost 3.0 + thresholds 0.5: 34 tracks, 4 shorter than 1 s, same 25 tracks over 10 s. Camera-motion
+# compensation made no difference here (fixed camera), so it stays at the library default.
+tracker:
+  kind: botsort
+  lost_seconds: 3.0
+  high_conf: 0.5
+  activation: 0.5

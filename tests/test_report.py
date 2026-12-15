@@ -37,3 +37,21 @@ def test_measured_is_read_from_json_or_reported_as_not_measured(tmp_path):
     assert load_measured(ok) == {"ball_wrong": 3, "ball_total": 50, "ball_found": 40}
     assert "6%" in T("lim_ball", wrong=6, w=3, n=50, f=40) and "50" in T("lim_ball", wrong=6, w=3, n=50, f=40)
     assert "not measured" in T("lim_ball_none")
+
+
+def test_report_options_defaults_keep_broadcast_behaviour_and_texts_are_not_mutated():
+    from futbol.report import LANGS, ReportOptions, linkify, merged_texts
+    o = ReportOptions()
+    assert (o.experimental, o.source_note, o.speed_fn, o.sprint_fn, o.ball_to_pitch, o.extra_limits) == (False, None, None, None, None, ())
+    assert o.sprint_ms == SPRINT_MS and merged_texts(None) == {lg: TEXT[lg] for lg in LANGS}
+    before = TEXT["en"]["title"]
+    m = merged_texts(ReportOptions(texts={"en": {"title": "Custom"}}))
+    assert m["en"]["title"] == "Custom" and TEXT["en"]["title"] == before and m["tr"] == TEXT["tr"]
+    assert "Custom" in T("title", texts=m)
+
+
+def test_linkify_escapes_and_keeps_trailing_punctuation_outside_the_link():
+    from futbol.report import linkify
+    out = linkify("See <b> (https://example.org/a/b), and https://example.org/c.")
+    assert '<a href="https://example.org/a/b">' in out and '<a href="https://example.org/c">' in out
+    assert "&lt;b&gt;" in out and "),</a>" not in out

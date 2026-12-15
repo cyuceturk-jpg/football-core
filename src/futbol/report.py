@@ -19,8 +19,10 @@ import argparse
 import base64
 import html
 import json
+import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 
@@ -44,6 +46,37 @@ def load_measured(path: Path | None) -> dict[str, int] | None:
         return None
     m = json.loads(Path(path).read_text(encoding="utf-8"))
     return {k: int(m[k]) for k in MEASURED_KEYS} if all(k in m for k in MEASURED_KEYS) and m["ball_total"] > 0 else None
+
+# Labels that get the "experimental" badge when ReportOptions.experimental is set.
+EXPERIMENTAL_KEYS = ("possession", "passes", "short", "long", "lost", "sprints",
+                     "col_sprint", "col_pass", "col_recv", "col_lost")
+
+
+@dataclass(frozen=True)
+class ReportOptions:
+    """Optional report behaviour. The defaults reproduce the broadcast report exactly.
+
+    experimental   badge on the pass / possession / sprint labels
+    source_note    attribution text shown above the limits (URLs become links); None = no box
+    speed_fn       (t, xy, fps) -> {"distance_m", "duration_s", "max_speed_ms"}; default stats.track_distance
+    sprint_fn      (t, xy, fps) -> (count, metres); default _sprints (uses sprint_ms / sprint_min_s)
+    sprint_ms      sprint speed threshold in m/s (also printed in the sprint definition)
+    sprint_min_s   minimum sprint duration in seconds
+    ball_to_pitch  (x, y) of the ball in image pixels -> (px, py) in pitch metres; used for the radar ball
+                   dot when the run has no per-frame homography table (fixed camera)
+    texts          per-language overrides of TEXT entries, e.g. {"en": {"title": "..."}}
+    extra_limits   (tr, en) pairs appended to the limitations list
+    """
+    experimental: bool = False
+    source_note: str | None = None
+    speed_fn: Callable[[np.ndarray, np.ndarray, float], dict[str, float]] | None = None
+    sprint_fn: Callable[[np.ndarray, np.ndarray, float], tuple[int, float]] | None = None
+    sprint_ms: float = SPRINT_MS
+    sprint_min_s: float = SPRINT_MIN_S
+    ball_to_pitch: Callable[[float, float], tuple[float, float]] | None = None
+    texts: dict[str, dict[str, str]] | None = None
+    extra_limits: tuple[tuple[str, str], ...] = ()
+
 
 # --------------------------------------------------------------------------------------- metinler
 TEXT: dict[str, dict[str, str]] = {
@@ -77,6 +110,7 @@ TEXT: dict[str, dict[str, str]] = {
         "lim_pass": "Pas tespiti deneysel (sahiplik değişimi); havadaki uzun paslar ve kısa dokunuşlar kaçabilir.",
         "lim_data": "Bu rapor yalnız Ar-Ge içindir: yayın görüntüsü ve eğitim verisi lisansı ticari kullanıma açık değildir.",
         "lim_gt": "Doğruluk ölçümü 40 elle etiketli karede yapıldı; başka maça genellenemez.",
+        "experimental": "deneysel", "sec_source": "Kaynak",
         "none": "—", "lang": "EN",
     },
     "en": {
@@ -109,6 +143,7 @@ TEXT: dict[str, dict[str, str]] = {
         "lim_pass": "Pass detection is experimental (possession change); long aerial passes and quick touches can be missed.",
         "lim_data": "R&D use only: broadcast footage and training-data licences do not allow commercial use.",
         "lim_gt": "Accuracy was measured on 40 hand-labelled frames; it does not generalise to other matches.",
+        "experimental": "experimental", "sec_source": "Source",
         "none": "—", "lang": "TR",
     },
 }
@@ -127,12 +162,29 @@ def bi(fn) -> str:
     return "".join(f'<span class="{lg}">{html.escape(str(fn(lg)))}</span>' for lg in LANGS)
 
 
-def T(key: str, **kw: Any) -> str:
+def T(key: str, texts: dict[str, dict[str, str]] | None = None, **kw: Any) -> str:
+    """Both-language span pair for TEXT[key]; `texts` replaces the table (see merged_texts)."""
+    table = texts or TEXT
+
     def one(lg: str) -> str:
         args = {k: (num(v, 1 if isinstance(v, float) else 0, lg) if isinstance(v, (int, float)) else v)
                 for k, v in kw.items()}
-        return TEXT[lg][key].format(**args)
+        return table[lg][key].format(**args)
     return bi(one)
+
+
+_T = T
+
+
+def merged_texts(options: ReportOptions | None) -> dict[str, dict[str, str]]:
+    """TEXT with the per-language overrides of `options` applied (TEXT itself is never modified)."""
+    over = (options.texts if options else None) or {}
+    return {lg: {**TEXT[lg], **over.get(lg, {})} for lg in LANGS}
+
+
+def linkify(text: str) -> str:
+    """HTML-escape plain text and turn http(s) URLs into links."""
+    return re.sub(r"(https?://[^\s<]*[^\s<.,;:)])", r'<a href="\1">\1</a>', html.escape(text, quote=False))
 
 
 # ------------------------------------------------------------------------------------------ veri
@@ -180,7 +232,10 @@ def team_colors(run: Path) -> dict[int, str]:
     return out
 
 
-def collect(run: Path) -> dict[str, Any]:
+def collect(run: Path, options: ReportOptions | None = None) -> dict[str, Any]:
+    opt = options or ReportOptions()
+    speed_fn = opt.speed_fn or track_distance
+    sprint_fn = opt.sprint_fn or (lambda t, xy, fps: _sprints(t, xy, fps, opt.sprint_ms, opt.sprint_min_s))
     rep = json.loads((run / "report.json").read_text())
     fps = rep["source"]["fps"]
     radar = read_run_table(run, "radar")
@@ -236,7 +291,7 @@ def collect(run: Path) -> dict[str, Any]:
         m = (tid == i) & inside
         if m.sum() < 2:
             continue
-        d = track_distance(tt[m], xy[m], fps)
+        d = speed_fn(tt[m], xy[m], fps)
         if d["duration_s"] < MIN_TRACK_S:
             continue
         team = team_of.get(int(i), -1)
@@ -245,7 +300,7 @@ def collect(run: Path) -> dict[str, Any]:
             continue
         heat[team] += heatmap(xy[m], 1.0 / fps)
         o = np.argsort(tt[m])
-        sprints, sprint_m = _sprints(tt[m][o], xy[m][o], fps)
+        sprints, sprint_m = sprint_fn(tt[m][o], xy[m][o], fps)
         g = given.get(int(i), [0, 0, 0])
         rows.append({"track": int(i), "name": names.get(int(i), f"iz {int(i)}"), "team": team,
                      "dist": d["distance_m"], "dur": d["duration_s"],
@@ -275,20 +330,21 @@ def _read_passes(run: Path) -> list[dict[str, Any]]:
         return list(csv.DictReader(fh))
 
 
-def _sprints(t: np.ndarray, xy: np.ndarray, fps: float) -> tuple[int, float]:
-    """Yumuşatılmış hızı SPRINT_MS üstünde, en az SPRINT_MIN_S süren bölümler: (sayı, mesafe m)."""
+def _sprints(t: np.ndarray, xy: np.ndarray, fps: float, sprint_ms: float = SPRINT_MS,
+             sprint_min_s: float = SPRINT_MIN_S) -> tuple[int, float]:
+    """Yumuşatılmış hızı sprint_ms üstünde, en az sprint_min_s süren bölümler: (sayı, mesafe m)."""
     if len(t) < 3:
         return 0, 0.0
     s = smooth_track(t, xy, fps, 1.0)
     step = np.linalg.norm(np.diff(s, axis=0), axis=1)
     v = step / np.maximum(np.diff(t), 1e-6)
-    fast = (v >= SPRINT_MS) & (v <= 12.0)
+    fast = (v >= sprint_ms) & (v <= 12.0)
     n, dist, start = 0, 0.0, None
     for k in range(len(fast) + 1):
         if k < len(fast) and fast[k]:
             start = k if start is None else start
         elif start is not None:
-            if t[k] - t[start] >= SPRINT_MIN_S:
+            if t[k] - t[start] >= sprint_min_s:
                 n += 1
                 dist += float(step[start:k].sum())
             start = None
@@ -304,7 +360,8 @@ def _pitch_svg_lines() -> str:
     return "".join(out)
 
 
-def radar_svg(d: dict[str, Any], run: Path) -> tuple[str, float]:
+def radar_svg(d: dict[str, Any], run: Path,
+              ball_to_pitch: Callable[[float, float], tuple[float, float]] | None = None) -> tuple[str, float]:
     """Orta kareye yakın, en çok oyuncunun göründüğü kare için kuşbakışı SVG."""
     radar, tf, ball = d["radar"], d["tf"], d["ball"]
     fps = d["fps"]
@@ -328,7 +385,15 @@ def radar_svg(d: dict[str, Any], run: Path) -> tuple[str, float]:
     # top: görüntü noktasını homografiyle sahaya izdüşür
     hom = read_run_table(run, "homography")
     bx = None
-    if hom and ball:
+    if ball_to_pitch is not None and ball:
+        # fixed camera: no per-frame homography; project through the supplied model, detected balls only
+        for k, f in enumerate(ball["frame"]):
+            if abs(int(f) - f0) <= 2 and not ball["suspicious"][k] and ball["source"][k] == "detected":
+                p = ball_to_pitch(ball["x"][k], ball["y"][k])
+                if -3 <= p[0] <= L + 3 and -3 <= p[1] <= W + 3:
+                    bx = p
+                break
+    elif hom and ball:
         hrow = {int(f): k for k, f in enumerate(hom["frame"])}
         for k, f in enumerate(ball["frame"]):
             if abs(int(f) - f0) <= 2 and int(f) in hrow and not ball["suspicious"][k]:
@@ -363,6 +428,9 @@ def heat_png(h: np.ndarray, color: str, px_per_m: int = 5) -> str:
 
 
 # --------------------------------------------------------------------------------------- HTML
+EXP_CSS = (".exp{display:inline-block;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;"
+           "border:1px solid #f0c36d;background:#fff7e6;color:#8a5a00;border-radius:99px;padding:0 6px;margin-left:4px;vertical-align:middle}")
+
 CSS = """
 :root{--ink:#1f2933;--mute:#616e7c;--line:#e4e7eb;--bg:#f7f8fa;--card:#fff;--a:#2f6fdb;--b:#d9480f;--warn:#fff7e6;--warnl:#f0c36d}
 *{box-sizing:border-box}html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -404,7 +472,18 @@ td,th{padding:1.5px 5px}.limits ul{columns:2}}
 """
 
 
-def render(d: dict[str, Any], run: Path, default_lang: str, clip: str, measured: dict[str, int] | None = None) -> str:
+def render(d: dict[str, Any], run: Path, default_lang: str, clip: str, measured: dict[str, int] | None = None,
+           options: ReportOptions | None = None) -> str:
+    opt = options or ReportOptions()
+    texts = merged_texts(opt)
+
+    def T(key: str, **kw: Any) -> str:           # text lookup that honours opt.texts
+        return _T(key, texts=texts, **kw)
+
+    def lab(key: str) -> str:                    # label, with the "experimental" badge where requested
+        badge = f' <span class="exp">{T("experimental")}</span>' if opt.experimental and key in EXPERIMENTAL_KEYS else ""
+        return T(key) + badge
+
     rep, rows = d["rep"], d["rows"]
     src = rep["source"]
     wts = rep.get("config", {}).get("detector", {}).get("weights")
@@ -413,7 +492,7 @@ def render(d: dict[str, Any], run: Path, default_lang: str, clip: str, measured:
     pa = 100 * own[0] / known if known else 0.0
     cov = 100 * known / max(d["n_ball"], 1) if d["n_ball"] else 0.0
     cov_frames = 100 * known / max(d["n_frames"], 1)
-    team_name = {t: bi(lambda lg, t=t: TEXT[lg]["team_n"].format(n=TEAM_ID[t])) for t in (0, 1)}
+    team_name = {t: bi(lambda lg, t=t: texts[lg]["team_n"].format(n=TEAM_ID[t])) for t in (0, 1)}
     # forma rengi adı (Türkçe, names.py ile aynı kaynak): "Beyaz Player1" -> "Beyaz"
     pn = {t: next((r["name"].split(" Player")[0] for r in rows if r["team"] == t), "") for t in (0, 1)}
 
@@ -429,7 +508,7 @@ def render(d: dict[str, Any], run: Path, default_lang: str, clip: str, measured:
               ("distance", f"{num(dist / 1000, 1, 'tr')} km", f"{num(dist / 1000, 1, 'en')} km"),
               ("sprints", str(spr), str(spr))]
         lines = "".join(
-            f'<div class="kpi"><span>{T(k)}</span><span><span class="tr">{a}</span><span class="en">{e}</span></span></div>'
+            f'<div class="kpi"><span>{lab(k)}</span><span><span class="tr">{a}</span><span class="en">{e}</span></span></div>'
             for k, a, e in kp)
         return (f'<div class="tcard" style="border-top:3px solid {ACCENT[t]}"><h3><span class="sw" style="background:{d["colors"][t]}"></span>'
                 f'{team_name[t]} <span class="cap" style="margin:0">{html.escape(pn[t])}</span></h3>{lines}</div>')
@@ -450,10 +529,10 @@ def render(d: dict[str, Any], run: Path, default_lang: str, clip: str, measured:
                  str(r["sprints"]), str(r["given"]), str(r["recv"]), str(r["lost"])]
         body_rows.append("<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
     heads = ["col_player", "col_dist", "col_time", "col_avg", "col_max", "col_sprint", "col_pass", "col_recv", "col_lost"]
-    table = ('<table><thead><tr>' + "".join(f"<th>{T(h)}</th>" for h in heads) + "</tr></thead><tbody>"
+    table = ('<table><thead><tr>' + "".join(f"<th>{lab(h)}</th>" for h in heads) + "</tr></thead><tbody>"
              + "".join(body_rows) + "</tbody></table>")
 
-    radar, t_radar = radar_svg(d, run)
+    radar, t_radar = radar_svg(d, run, opt.ball_to_pitch)
     heats = "".join(
         f'<figure style="margin:0"><img class="heat" alt="heat" src="{heat_png(d["heat"][t], ACCENT[t])}"/>'
         f'<figcaption class="cap">{T("heat_cap", t=TEAM_ID[t])}</figcaption></figure>' for t in (0, 1))
@@ -463,35 +542,38 @@ def render(d: dict[str, Any], run: Path, default_lang: str, clip: str, measured:
                   if m else T("lim_ball_none"))
     limits = [ball_limit,
               (T("lim_h", med=d["drift_med"], mx=d["drift_max"]) if d["drift_med"] is not None else ""),
-              T("lim_track"), T("lim_team"), T("lim_pass"), (T("lim_gt") if m else ""), T("lim_data")]
+              T("lim_track"), T("lim_team"), T("lim_pass"), (T("lim_gt") if m else ""), T("lim_data"),
+              *[bi(lambda lg, e=e: e[0 if lg == "tr" else 1]) for e in opt.extra_limits]]
     dur = rep.get("video_s", d["n_frames"] / d["fps"])
     meta = [("clip", clip), ("duration", f"{dur:.0f} s"), ("resolution", f'{src["width"]}×{src["height"]} @ {src["fps"]:.0f}'),
             ("model", model), ("generated", __import__("time").strftime("%Y-%m-%d"))]
     meta_html = "".join(f"<div>{T(k)}<b>{html.escape(v)}</b></div>" for k, v in meta)
+    source_box = (f'<section class="source"><h2>{T("sec_source")}</h2><p style="margin:0">{linkify(opt.source_note)}</p></section>'
+                  if opt.source_note else "")
     i18n_json = json.dumps({lg: TEXT[lg]["lang"] for lg in LANGS})
     return f"""<!DOCTYPE html>
 <html lang="{default_lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(clip)} · {TEXT[default_lang]["title"]}</title><style>{CSS}</style></head><body><div class="page">
+<title>{html.escape(clip)} · {html.escape(texts[default_lang]["title"])}</title><style>{CSS}{EXP_CSS if opt.experimental else ""}</style></head><body><div class="page">
 <header><div><h1>{T("title")}<span class="badge">{T("badge")}</span></h1><p class="sub">{T("subtitle")}</p>
-<div class="meta">{meta_html}</div></div><button id="lang" type="button" onclick="var h=document.documentElement;h.lang=h.lang=='tr'?'en':'tr';this.textContent=({i18n_json})[h.lang]">{TEXT[default_lang]["lang"]}</button></header>
+<div class="meta">{meta_html}</div></div><button id="lang" type="button" onclick="var h=document.documentElement;h.lang=h.lang=='tr'?'en':'tr';this.textContent=({i18n_json})[h.lang]">{texts[default_lang]["lang"]}</button></header>
 <div class="grid">
 <section><h2>{T("sec_teams")}</h2>{bar}<div class="teams">{tcard(0)}{tcard(1)}</div>
 <p class="cap">{T("poss_cov", cov=round(cov_frames), n=known)}</p></section>
 <section><h2>{T("sec_radar")}</h2>{radar}<p class="cap">{T("radar_cap", t=round(t_radar, 1))}</p></section>
-<section><h2>{T("sec_players")}</h2>{table}<p class="cap">{T("table_note", shown=len(rows), min=int(MIN_TRACK_S), other=d["other"])} {T("sprint_def", v=round(SPRINT_MS * 3.6, 1), s=SPRINT_MIN_S)}</p></section>
+<section><h2>{T("sec_players")}</h2>{table}<p class="cap">{T("table_note", shown=len(rows), min=int(MIN_TRACK_S), other=d["other"])} {T("sprint_def", v=round(opt.sprint_ms * 3.6, 1), s=opt.sprint_min_s)}</p></section>
 <section><h2>{T("sec_heat")}</h2><div class="heats">{heats}</div></section>
 </div>
-<section class="limits"><h2>{T("sec_limits")}</h2><ul>{"".join(f"<li>{x}</li>" for x in limits if x)}</ul></section>
+{source_box}<section class="limits"><h2>{T("sec_limits")}</h2><ul>{"".join(f"<li>{x}</li>" for x in limits if x)}</ul></section>
 <footer>futbol-report · {html.escape(run.name)}</footer></div></body></html>"""
 
 
 def build_report(run: Path, out: Path | None = None, lang: str = "tr", points: Path | None = None,
-                 measured: Path | None = None) -> Path:
+                 measured: Path | None = None, options: ReportOptions | None = None) -> Path:
     ensure_analysis(run, points)
-    d = collect(run)
+    d = collect(run, options)
     clip = Path(d["rep"]["video"]).stem
     out = out or run / "match_report.html"
-    out.write_text(render(d, run, lang, clip, load_measured(measured)), encoding="utf-8")
+    out.write_text(render(d, run, lang, clip, load_measured(measured), options), encoding="utf-8")
     return out
 
 

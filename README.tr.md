@@ -41,6 +41,32 @@ futbol-report <klip> --lang tr --measured measured.json # kendi doğruluk sayıl
 
 Diğer araçlar: `futbol-radar`, `futbol-stats`, `futbol-passes`, `futbol-render` (üzerine çizilmiş video). Fine-tune: `notebooks/rfdetr_small_finetune_colab.ipynb` (kendi COCO-format veri setini getir).
 
+## Desteklenen kamera türleri
+
+| Kamera | Saha metresi nasıl bulunur | Config dosyaları | Giriş noktası |
+|---|---|---|---|
+| **Hareketli yayın** (pan/tilt/zoom) | elle girilen saha noktaları, kamera hareketi takibiyle kare kare taşınır (kare başına bir homografi) | `configs/default.yaml` + `configs/homography/<klip>.yaml` | `futbol-bench`, `futbol-report` |
+| **Sabit panorama** (tek birleştirilmiş geniş görüntü, kamera oynamaz) | elle girilen noktalara oturtulan tek silindirik model (pan açısı, odak uzaklığı, satır merkezi + homografi); kare başına hareket yok | `configs/panorama.yaml` + `configs/homography/panorama.yaml` (15 nokta) | `scripts/panorama_*.py` |
+
+Panorama yolu (saha bandında döşemeli tespit, tribün ve yedek kulübesini eleyen saha çokgeni, sabit kameraya göre ayarlı takipçi) bu sırayla çalışır; her betiğin başında kullanım satırı vardır:
+
+```bash
+python scripts/panorama_run.py detect KLIP dets.npz --weights my_finetune.pth   # yavaş, bir kez; tespitler önbelleğe yazılır
+python scripts/panorama_run.py run KLIP dets.npz                               # izler, takımlar, top -> runs/panorama
+python scripts/panorama_homography.py KLIP configs/homography/panorama.yaml runs/panorama/homography_points.jpg
+python scripts/panorama_radar.py runs/panorama                                 # saha metresi + istatistik tabloları
+cp runs/panorama/player_stats.csv runs/panorama/player_stats_v1.csv            # panorama_stats.py bu kopyayı okur
+python -m futbol.passes runs/panorama && python scripts/panorama_stats.py runs/panorama
+python scripts/panorama_ball_check.py KLIP runs/panorama                       # 20 karelik görsel top kontrolü
+python scripts/panorama_report.py runs/panorama [--measured measured.json]     # HTML rapor, "deneysel" rozetleri
+```
+
+**Yeni kamera için config yazmak**
+
+1. *Yayın:* `configs/homography/<örnek>.yaml` dosyasını kopyala. 4+ noktayı `image: [x, y]` (piksel) ve `pitch: [x, y]` (metre, 105 × 68, başlangıç bir köşede) olarak gir. Noktaları sahaya yay, klibin `frame:` karesinde oku. `scripts/homography_check.py` ile kontrol et.
+2. *Sabit panorama:* `configs/panorama.yaml` ve `configs/homography/panorama.yaml` dosyalarını kopyala. Nokta dosyasında `image_size: [genişlik, yükseklik]`, `model: cylindrical`, `pitch_length` / `pitch_width` ve sahanın uzak yarısı dahil 12+ nokta ver (silindir iki sırayı da görmeli). `scripts/panorama_homography.py` her model için bir noktayı dışarıda bırakma hatasını metre olarak yazar; silindiri yalnız `single_H`'ten iyiyse al. `configs/panorama.yaml` içinde `crop` (saha bandı), `tile` (model girişi kadar), `pitch_polygon` (`scripts/panorama_polygon.py` öneri verir) ve gerekirse atıf kutusu için `source_note` ayarla.
+3. Saha ölçüsü sahada ölçülmediyse varsayımdır; mesafe ve hızlar onunla orantılı kayar.
+
 ## Bilinen sınırlar
 
 - **Top:** en zor nesne. Kendi 35 elle etiketli karemizde hattın topu yaklaşık %6 yanlıştı (35'te 2), 3 karede boştu; top görülmeyen yerlerde pas ve sahiplik eksik kalır. Kendi görüntünde ölç.
