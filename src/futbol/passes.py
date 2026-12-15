@@ -114,7 +114,8 @@ def detect_passes(run_dir: str | Path, max_pass_s: float = 4.0, long_m: float = 
         return []
     o = np.argsort(ball["frame"])
     frames = [int(ball["frame"][i]) for i in o]
-    ignored = for_run(run_dir).ignore                           # broken / duplicate tracks never own the ball
+    ov = for_run(run_dir)
+    ignored = ov.ignore | ov.referee                            # broken tracks and referees never own the ball
     owners = [-1 if int(ball["owner"][i]) in ignored else int(ball["owner"][i]) for i in o]
     t_of = {int(f): float(t) for f, t in zip(ball["frame"], ball["t"])}
 

@@ -12,12 +12,19 @@ panorama:
   pitch_polygon: [[1150, 160], [2900, 168], [3970, 564], [2100, 736], [90, 608]]
   polygon_tol_px: 0
   # Manual track corrections (track ids from the run; see scripts/other_tracks.py and scripts/tracks_check.py).
+# Read by futbol.overrides; every stage after the run uses them.
   # goalkeeper_tracks: drawn grey, left out of the team statistics. referee_tracks: drawn yellow, same.
   # ignore_tracks: broken / duplicate tracks, removed from statistics, radar and drawings. Empty lists = no change.
   # After editing, re-run panorama_radar.py (or any script that takes --config) so the run picks the lists up.
   goalkeeper_tracks: [17, 22]
-  referee_tracks: []
+  referee_tracks: [19]
   ignore_tracks: []
+  # team_overrides: {track: A|B}, the track's team is forced. merge_tracks: each pair becomes ONE player carrying the
+  # number of the track that appears first (distance and time add up). Overlapping frames stop the run with an error
+  # unless the pair is also in allow_overlap (then the first track's rows win in the overlap).
+  team_overrides: {4: B}
+  merge_tracks: [[1, 31], [20, 28]]
+  allow_overlap: [[1, 31]]
   # Attribution box of the HTML report (scripts/panorama_report.py). URLs become links. Remove the key for no box.
   source_note: >-
     Demo footage: one panoramic match video from SoccerTrack v2 (Scott, Uchida, Kuroda, Kim, Fujii, 2025;

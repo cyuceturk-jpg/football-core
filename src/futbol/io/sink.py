@@ -40,11 +40,17 @@ class ParquetSink:
         return pq.read_table(self.run_dir / table_name)
 
 
-def read_run_table(run_dir: str | Path, table: str) -> dict[str, list] | None:
+def read_run_table(run_dir: str | Path, table: str, raw: bool = False) -> dict[str, list] | None:
     """Read a run's table (all window parts together) as a dictionary of columns.
 
     Returns None if the table was never written. Tools that run afterwards (radar, stats,
-    passes) use this; during streaming the whole table is not read.
+    passes) use this; during streaming the whole table is not read. Unless `raw`, the manual corrections of the
+    config (merge_tracks, team_overrides; futbol.overrides) are applied.
     """
     files = sorted(Path(run_dir, table).glob("*.parquet"))
-    return pq.read_table([str(f) for f in files]).to_pydict() if files else None
+    d = pq.read_table([str(f) for f in files]).to_pydict() if files else None
+    if d is None or raw:
+        return d
+    from futbol.overrides import transform
+
+    return transform(run_dir, table, d)

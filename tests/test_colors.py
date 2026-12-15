@@ -84,3 +84,54 @@ def test_manual_track_lists(tmp_path):
     assert colour_roles(tmp_path) == {1: "goalkeeper", 3: "referee"}
     assert excluded_track_ids(tmp_path) == {4}
     assert team_hex(0, "goalkeeper") == KEEPER_HEX and team_hex(1, "referee") == REFEREE_HEX
+
+
+def _merge_run(tmp_path, overlap_frames):
+    """Tracks 1 (frames 0-9) and 2 (starting at 10 - overlap_frames), plus track 3 and a ball owned by 2."""
+    from futbol.io.sink import ParquetSink
+
+    s = ParquetSink(tmp_path)
+    t1 = [{"t": f / 5, "frame": f, "track_id": 1} for f in range(10)]
+    t2 = [{"t": f / 5, "frame": f, "track_id": 2} for f in range(10 - overlap_frames, 20)]
+    s.write("tracks", 0, t1 + t2 + [{"t": 0.0, "frame": 0, "track_id": 3}])
+    s.write("team_frames", 0, [{**r, "team": 0} for r in t1 + t2] + [{"t": 0.0, "frame": 0, "track_id": 3, "team": 0}])
+    s.write("teams", 0, [{"track_id": 1, "team": 0}, {"track_id": 2, "team": 0}, {"track_id": 3, "team": 0}])
+    s.write("ball", 0, [{"frame": 15, "owner": 2}, {"frame": 1, "owner": -1}])
+
+
+def test_merge_tracks_and_team_override(tmp_path):
+    from futbol.io.sink import read_run_table
+    from futbol.overrides import for_run, sync
+
+    _merge_run(tmp_path, overlap_frames=0)
+    cfg = tmp_path / "c.yaml"
+    before = {t: read_run_table(tmp_path, t) for t in ("tracks", "team_frames", "teams", "ball")}
+    sync(tmp_path, cfg)                                           # no config file: nothing changes
+    assert all(read_run_table(tmp_path, t) == before[t] for t in before)
+    cfg.write_text("panorama:\n  merge_tracks: [[2, 1]]\n  team_overrides: {3: B}\n")
+    ov = sync(tmp_path, cfg)
+    assert ov.merge == {2: 1} and ov.team == {3: 1}               # the track that appears first survives
+    trk = read_run_table(tmp_path, "tracks")
+    assert sorted(set(trk["track_id"])) == [1, 3] and trk["track_id"].count(1) == 20
+    assert read_run_table(tmp_path, "ball")["owner"] == [1, -1]
+    assert read_run_table(tmp_path, "teams")["track_id"] == [1, 3]
+    assert [t for i, t in zip(*(read_run_table(tmp_path, "team_frames")[k] for k in ("track_id", "team"))) if i == 3] == [1]
+    assert for_run(tmp_path).merge == {2: 1}
+
+
+def test_merge_overlap_stops_unless_allowed(tmp_path):
+    import pytest
+
+    from futbol.io.sink import read_run_table
+    from futbol.overrides import sync
+
+    _merge_run(tmp_path, overlap_frames=3)                        # frames 7-9 exist in both tracks
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text("panorama:\n  merge_tracks: [[1, 2]]\n")
+    with pytest.raises(SystemExit, match="overlap in 3 frames"):
+        sync(tmp_path, cfg)
+    cfg.write_text("panorama:\n  merge_tracks: [[1, 2]]\n  allow_overlap: [[2, 1]]\n")
+    sync(tmp_path, cfg)
+    trk = read_run_table(tmp_path, "tracks")
+    frames1 = sorted(f for f, i in zip(trk["frame"], trk["track_id"]) if i == 1)
+    assert frames1 == list(range(20))                             # one row per frame, the first track's rows won

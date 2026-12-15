@@ -37,6 +37,7 @@ import pyarrow.parquet as pq
 
 from futbol.colors import OUTLINE_HEX, REFEREE_HEX, KEEPER_HEX, hex_to_rgb, add_palette_arg, set_palette, team_rgb
 from futbol.names import player_names, short
+from futbol.overrides import transform
 
 # Colours are RGB (frames are RGB; an RGB array is passed to OpenCV).
 # Team colours come from futbol.colors (palette chosen with --palette); this is only the legend text.
@@ -57,13 +58,14 @@ class _TableCursor:
     """
 
     def __init__(self, run_dir: Path, table: str) -> None:
+        self.run_dir, self.table = run_dir, table
         self.parts = sorted(glob.glob(str(run_dir / table / "part-*.parquet")))
         self.by_frame: dict[int, list[dict[str, Any]]] = defaultdict(list)
         self.max_loaded = -1
 
     def get(self, frame: int) -> list[dict[str, Any]]:
         while self.max_loaded < frame and self.parts:
-            d = pq.read_table(self.parts.pop(0)).to_pydict()
+            d = transform(self.run_dir, self.table, pq.read_table(self.parts.pop(0)).to_pydict())   # merge / team lists
             for row in (dict(zip(d, v)) for v in zip(*d.values())):
                 self.by_frame[row["frame"]].append(row)
                 self.max_loaded = max(self.max_loaded, row["frame"])
@@ -154,7 +156,7 @@ def render_run(run_dir: str | Path, video: str | Path | None = None, out: str | 
     # Team assignment is per track (window stage); the whole track table is small and is read in one go.
     team_of: dict[int, int] = {}
     for p in sorted(glob.glob(str(run_dir / "teams" / "part-*.parquet"))):
-        d = pq.read_table(p).to_pydict()
+        d = transform(run_dir, "teams", pq.read_table(p).to_pydict())
         for tid, team in zip(d["track_id"], d["team"]):
             team_of[int(tid)] = int(team)
     has_teams = bool(team_of)
