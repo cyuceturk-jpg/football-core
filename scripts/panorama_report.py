@@ -25,6 +25,7 @@ add_palette_arg(ap)
 ap.add_argument("--lang", choices=R.LANGS)
 ap.add_argument("--out", type=Path)
 a = ap.parse_args(); set_palette(a.palette); run = a.run
+from futbol.overrides import sync; sync(run, a.config)
 
 pano = yaml.safe_load(open(a.config))["panorama"]; crop = pano["crop"]
 pts = yaml.safe_load(open(a.points))

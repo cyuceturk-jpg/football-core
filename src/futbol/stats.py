@@ -111,7 +111,9 @@ def compute_stats(run_dir: str | Path, smooth_s: float = 1.0, min_track_s: float
     radar = read_run_table(run_dir, "radar")
     if radar is None:
         raise SystemExit("radar table missing: run futbol-radar first")
-    tf = read_run_table(run_dir, "team_frames")
+    from futbol.overrides import apply_team_frames
+
+    tf = apply_team_frames(run_dir, read_run_table(run_dir, "team_frames"))   # goalkeeper / referee lists -> "other"
     team_at = {(f, tid): tm for f, tid, tm in zip(tf["frame"], tf["track_id"], tf["team"])} if tf else {}
 
     tid = np.array(radar["track_id"])

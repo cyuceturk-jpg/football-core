@@ -16,6 +16,7 @@ import numpy as np
 
 from futbol.colors import get_palette
 from futbol.io.sink import read_run_table
+from futbol.overrides import apply_team_frames, for_run
 
 
 def color_name(lab: tuple[float, float, float]) -> str:
@@ -37,7 +38,8 @@ def color_name(lab: tuple[float, float, float]) -> str:
 
 def player_names(run_dir: str | Path) -> dict[int, str]:
     """{track: name}. Empty if the team table is missing."""
-    tf = read_run_table(run_dir, "team_frames")
+    tf = apply_team_frames(run_dir, read_run_table(run_dir, "team_frames"))    # keepers / referees -> "Other"
+    ignored = for_run(run_dir).ignore
     trk = read_run_table(run_dir, "tracks")
     if not tf or not trk:
         return {}
@@ -57,6 +59,8 @@ def player_names(run_dir: str | Path) -> dict[int, str]:
     count: dict[int, int] = {}
     names = {}
     for i in sorted(first, key=lambda i: first[i]):
+        if i in ignored:
+            continue
         t = team_of.get(i)
         if t is None:
             continue

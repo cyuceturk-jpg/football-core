@@ -139,7 +139,10 @@ def main(argv: list[str] | None = None) -> None:
         from futbol.render import render_run
 
         render_run(run, video=a.video)
-    by_radar = group_by_frame(radar)
+    from futbol.radar import excluded_track_ids
+
+    skip = excluded_track_ids(run)                 # config ignore_tracks / off-pitch officials
+    by_radar = group_by_frame({k: [v for v, i in zip(vals, radar['track_id']) if int(i) not in skip] for k, vals in radar.items()})
     by_team = group_by_frame(read_run_table(run, "team_frames"))
     by_ball = group_by_frame(read_run_table(run, "ball"))
     by_h = group_by_frame(read_run_table(run, "homography"))

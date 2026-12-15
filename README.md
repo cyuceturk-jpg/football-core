@@ -16,7 +16,7 @@ Fixed-panorama clip: detection, tracking and teams (left), pitch radar (right), 
 
 <img src="docs/media/report.png" alt="One-page match report" width="600">
 
-Team colours: `--palette contrast` (default: A blue, B red) or `--palette kit` (A white, B navy, green pitch); see `docs/media/variants/` for both.
+Team colours: `--palette kit` (default: A white, B navy, green pitch) or `--palette contrast` (A blue, B red).
 
 No face recognition, no player identification: players are tracks, told apart by position and kit colour only.
 

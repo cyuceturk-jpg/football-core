@@ -28,6 +28,7 @@ ap.add_argument("--video", type=Path, help="default: the video path in the run's
 ap.add_argument("--out", type=Path, default=Path("docs/media/demo.gif"))
 add_palette_arg(ap)
 a = ap.parse_args(); set_palette(a.palette)
+from futbol.overrides import sync; sync(a.run, a.config)
 
 rep = json.loads((a.run / "report.json").read_text())
 x0, y0, x1, y1 = yaml.safe_load(open(a.config))["panorama"]["crop"]

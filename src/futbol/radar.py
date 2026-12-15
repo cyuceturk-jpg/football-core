@@ -182,9 +182,11 @@ def outside_officials(roles: dict[int, str], radar_rows: list[dict[str, Any]], m
 
 
 def excluded_track_ids(run_dir: str | Path) -> set[int]:
-    """Tracks excluded by `futbol-radar` (empty set if none)."""
+    """Tracks excluded by `futbol-radar` plus the config's `ignore_tracks` (empty set if none)."""
+    from futbol.overrides import for_run
+
     t = read_run_table(Path(run_dir), "excluded")
-    return {int(i) for i in t["track_id"]} if t else set()
+    return ({int(i) for i in t["track_id"]} if t else set()) | set(for_run(run_dir).ignore)
 
 
 def track_roles(trk: dict[str, Any]) -> dict[int, str]:
@@ -249,7 +251,13 @@ def other_tracks(run_dir: str | Path) -> list[dict[str, Any]]:
 def colour_roles(run_dir: str | Path) -> dict[int, str]:
     """Role per "other" track for marker colours (see other_tracks): "referee" / "goalkeeper" / "unassigned".
     Only these tracks need a role: team 0 / 1 markers use the palette team colour."""
-    return {r["track_id"]: r["kind"] for r in other_tracks(run_dir)}
+    from futbol.overrides import for_run
+
+    roles = {r["track_id"]: r["kind"] for r in other_tracks(run_dir)}
+    ov = for_run(run_dir)                                   # manual lists win, whatever the team
+    roles.update({i: "goalkeeper" for i in ov.goalkeeper})
+    roles.update({i: "referee" for i in ov.referee})
+    return roles
 
 
 def build_radar(run_dir: str | Path, points_file: str | Path, margin_m: float = 2.0,

@@ -14,6 +14,7 @@ from futbol.stats import compute_stats
 ap = argparse.ArgumentParser(); ap.add_argument("run", type=Path)
 ap.add_argument("--points", default="configs/homography/panorama.yaml"); ap.add_argument("--config", default="configs/panorama.yaml")
 a = ap.parse_args(); run = a.run
+from futbol.overrides import sync; sync(run, a.config)      # goalkeeper_tracks / referee_tracks / ignore_tracks -> run/overrides.json
 cfg = yaml.safe_load(open(a.points)); crop = yaml.safe_load(open(a.config))["panorama"]["crop"]
 ip = np.array([p["image"] for p in cfg["points"]], float); pp = np.array([p["pitch"] for p in cfg["points"]], float)
 model = make_model(cfg).fit(ip, pp)

@@ -47,6 +47,7 @@ import pyarrow.parquet as pq
 from futbol.io.sink import read_run_table
 from futbol.colors import add_palette_arg, set_palette
 from futbol.names import player_names
+from futbol.overrides import apply_team_frames, for_run
 from futbol.touches import find_kinks, is_flyby, touch_owners
 
 TEAM_NAME = {0: "A", 1: "B", 2: "other", -1: "?"}
@@ -113,10 +114,11 @@ def detect_passes(run_dir: str | Path, max_pass_s: float = 4.0, long_m: float = 
         return []
     o = np.argsort(ball["frame"])
     frames = [int(ball["frame"][i]) for i in o]
-    owners = [int(ball["owner"][i]) for i in o]
+    ignored = for_run(run_dir).ignore                           # broken / duplicate tracks never own the ball
+    owners = [-1 if int(ball["owner"][i]) in ignored else int(ball["owner"][i]) for i in o]
     t_of = {int(f): float(t) for f, t in zip(ball["frame"], ball["t"])}
 
-    tf = read_run_table(run_dir, "team_frames") or {"frame": [], "track_id": [], "team": []}
+    tf = apply_team_frames(run_dir, read_run_table(run_dir, "team_frames")) or {"frame": [], "track_id": [], "team": []}
     team_at = {(f, i): tm for f, i, tm in zip(tf["frame"], tf["track_id"], tf["team"])}
     team_votes: dict[int, list[int]] = {}
     for i, tm in zip(tf["track_id"], tf["team"]):

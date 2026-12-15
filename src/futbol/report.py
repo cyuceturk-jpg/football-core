@@ -29,6 +29,7 @@ import numpy as np
 from futbol.io.sink import read_run_table
 from futbol.colors import add_palette_arg, get_palette, is_ring, set_palette, team_hex
 from futbol.names import player_names
+from futbol.overrides import apply_team_frames
 from futbol.radar import L, W, excluded_track_ids, pitch_lines, project, colour_roles
 from futbol.stats import heatmap, smooth_track, track_distance
 
@@ -209,7 +210,7 @@ def collect(run: Path, options: ReportOptions | None = None) -> dict[str, Any]:
     rep = json.loads((run / "report.json").read_text())
     fps = rep["source"]["fps"]
     radar = read_run_table(run, "radar")
-    tf = read_run_table(run, "team_frames")
+    tf = apply_team_frames(run, read_run_table(run, "team_frames"))   # goalkeeper / referee lists -> "other"
     trk = read_run_table(run, "tracks")
     ball = read_run_table(run, "ball")
     excluded = excluded_track_ids(run)

@@ -23,6 +23,7 @@ ap.add_argument("--config", default="configs/panorama.yaml"); ap.add_argument("-
 ap.add_argument("--out", type=Path, default=Path("docs/media/radar.gif"))
 add_palette_arg(ap)
 a = ap.parse_args(); set_palette(a.palette); pal = get_palette()
+from futbol.overrides import sync; sync(a.run, a.config)
 
 pts = yaml.safe_load(open(a.points)); crop = yaml.safe_load(open(a.config))["panorama"]["crop"]
 PL, PW = float(pts["pitch_length"]), float(pts["pitch_width"])

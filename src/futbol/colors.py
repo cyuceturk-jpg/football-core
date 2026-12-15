@@ -1,6 +1,6 @@
 """Colour palettes for team markers, player names and the pitch background.
 
-Two palettes are defined; the CLIs pick one with `--palette contrast|kit` (default: contrast).
+Two palettes are defined; the CLIs pick one with `--palette contrast|kit` (default: kit).
 
   contrast  Team A blue, Team B red (names "Blue" / "Red"): maximum separation on screen, whatever the real kits.
   kit       Team A white with a dark outline, Team B navy (names "White" / "Blue"), green pitch background in the
@@ -43,7 +43,7 @@ PALETTES: dict[str, Palette] = {
         fill={0: "#ffffff", 1: "#1d3557"}, accent={0: "#7b8794", 1: "#1d3557"}, names={0: "White", 1: "Blue"},
         pitch_bg="#4d8a4a", pitch_line="#e6f0e3", heat_base=(77, 138, 74), heat_line=(230, 240, 227)),
 }
-DEFAULT = "contrast"
+DEFAULT = "kit"
 _active = DEFAULT
 
 
@@ -72,6 +72,10 @@ def hex_to_rgb(h: str) -> tuple[int, int, int]:
 def team_hex(team: int, role: str = "") -> str:
     """Marker fill for a team value (0 / 1 / 2 = other / -1 = unknown); `role` tells the keeper from the referee."""
     pal = get_palette()
+    if role == "referee":                 # manual / detector roles win over the team colour
+        return REFEREE_HEX
+    if role == "goalkeeper":
+        return KEEPER_HEX
     if team in pal.fill:
         return pal.fill[team]
     if team == 2:
@@ -82,7 +86,7 @@ def team_hex(team: int, role: str = "") -> str:
 
 def is_ring(team: int, role: str = "") -> bool:
     """True for the neutral marker (team "other" and neither referee nor goalkeeper): draw an outline only."""
-    return team == 2 and role not in ("referee", "goalkeeper")
+    return team == 2 and role not in ("referee", "goalkeeper")   # (a team 0 / 1 track with a role is filled)
 
 
 def team_rgb(team: int, role: str = "") -> tuple[int, int, int]:

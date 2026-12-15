@@ -11,6 +11,13 @@ panorama:
   # touchlines/goal lines, pushed ~20 px outward so players on the line stay in. Check scripts/panorama_polygon.py preview.
   pitch_polygon: [[1150, 160], [2900, 168], [3970, 564], [2100, 736], [90, 608]]
   polygon_tol_px: 0
+  # Manual track corrections (track ids from the run; see scripts/other_tracks.py and scripts/tracks_check.py).
+  # goalkeeper_tracks: drawn grey, left out of the team statistics. referee_tracks: drawn yellow, same.
+  # ignore_tracks: broken / duplicate tracks, removed from statistics, radar and drawings. Empty lists = no change.
+  # After editing, re-run panorama_radar.py (or any script that takes --config) so the run picks the lists up.
+  goalkeeper_tracks: [17, 22]
+  referee_tracks: []
+  ignore_tracks: []
   # Attribution box of the HTML report (scripts/panorama_report.py). URLs become links. Remove the key for no box.
   source_note: >-
     Demo footage: one panoramic match video from SoccerTrack v2 (Scott, Uchida, Kuroda, Kim, Fujii, 2025;
