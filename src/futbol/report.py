@@ -10,7 +10,7 @@ The texts live in one place, the `TEXT` dictionary (TR/EN). Each file prints a s
 Usage:
     futbol-report my_clip                        # newest run -> runs/<run>/match_report.en.html + match_report.tr.html
     futbol-report runs/<run> --lang en --measured measured.json   # one language; accuracy json optional
-WARNING: the data comes from broadcast footage (R&D only); metre values are APPROXIMATE, a "track" is not a player.
+WARNING: the data comes from broadcast footage; metre values are APPROXIMATE, a "track" is not a player.
 """
 
 from __future__ import annotations
@@ -108,7 +108,6 @@ TEXT: dict[str, dict[str, str]] = {
         "lim_track": "İz bir oyuncu değildir: takip kopunca aynı oyuncu yeni numara alır; forma numarası okunmuyor.",
         "lim_team": "Takım ayrımı forma renginden; uzak oyuncularda gölge/ışık hatası olabilir. Kaleci ve hakem 'diğer'.",
         "lim_pass": "Pas tespiti deneysel (sahiplik değişimi); havadaki uzun paslar ve kısa dokunuşlar kaçabilir.",
-        "lim_data": "Bu rapor yalnız Ar-Ge içindir: yayın görüntüsü ve eğitim verisi lisansı ticari kullanıma açık değildir.",
         "lim_gt": "Doğruluk ölçümü elle etiketli karelerde yapıldı; başka maça genellenemez.",
         "experimental": "deneysel", "sec_source": "Kaynak",
         "none": "—",
@@ -141,7 +140,6 @@ TEXT: dict[str, dict[str, str]] = {
         "lim_track": "A track is not a player: when tracking breaks the same player gets a new number; shirt numbers are not read.",
         "lim_team": "Teams come from kit colour; far players can be wrong under shadow/light shifts. Goalkeeper and referee are 'other'.",
         "lim_pass": "Pass detection is experimental (possession change); long aerial passes and quick touches can be missed.",
-        "lim_data": "R&D use only: broadcast footage and training-data licences do not allow commercial use.",
         "lim_gt": "Accuracy was measured on hand-labelled frames; it does not generalise to other matches.",
         "experimental": "experimental", "sec_source": "Source",
         "none": "—",
@@ -530,7 +528,7 @@ def render(d: dict[str, Any], run: Path, lang: str, clip: str, measured: dict[st
                   if m else T("lim_ball_none"))
     limits = [ball_limit,
               (T("lim_h", med=d["drift_med"], mx=d["drift_max"]) if d["drift_med"] is not None else ""),
-              T("lim_track"), T("lim_team"), T("lim_pass"), (T("lim_gt") if m else ""), T("lim_data"),
+              T("lim_track"), T("lim_team"), T("lim_pass"), (T("lim_gt") if m else ""),
               *[html.escape(e[0 if lang == "tr" else 1]) for e in opt.extra_limits]]
     dur = rep.get("video_s", d["n_frames"] / d["fps"])
     meta = [("clip", clip), ("duration", f"{dur:.0f} s"), ("resolution", f'{src["width"]}×{src["height"]} @ {src["fps"]:.0f}'),
