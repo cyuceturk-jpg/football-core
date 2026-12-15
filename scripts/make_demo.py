@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from futbol.io.sink import read_run_table  # noqa: E402
 from futbol.radar import L, W, pitch_lines  # noqa: E402
-from futbol.colors import add_palette_arg, set_palette, team_rgb  # noqa: E402
+from futbol.colors import add_palette_arg, is_ring, set_palette, team_rgb  # noqa: E402
 from futbol.radar import colour_roles  # noqa: E402
 
 BALL_COLOR = (255, 140, 0)
@@ -84,8 +84,12 @@ class RadarPanel:
             c = team_rgb(team.get(tid, -1), (roles or {}).get(tid, ""))
             if len(tr) > 1:
                 cv2.polylines(img, [np.array(tr, np.int32)], False, c, 3, cv2.LINE_AA)
-            cv2.circle(img, tr[-1], 11, c, -1, cv2.LINE_AA)
-            cv2.circle(img, tr[-1], 11, (0, 0, 0), 2, cv2.LINE_AA)
+            ring = is_ring(team.get(tid, -1), (roles or {}).get(tid, ""))      # neutral "other": outline only
+            if not ring:
+                cv2.circle(img, tr[-1], 11, c, -1, cv2.LINE_AA)
+            cv2.circle(img, tr[-1], 11, (0, 0, 0), 4 if ring else 2, cv2.LINE_AA)
+            if ring:
+                cv2.circle(img, tr[-1], 11, c, 2, cv2.LINE_AA)
         if ball_xy is not None and -3 <= ball_xy[0] <= L + 3 and -3 <= ball_xy[1] <= W + 3:
             p = self.P(*ball_xy)
             cv2.circle(img, p, 8, BALL_COLOR, -1, cv2.LINE_AA)

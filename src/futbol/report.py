@@ -27,7 +27,7 @@ from typing import Any, Callable
 import numpy as np
 
 from futbol.io.sink import read_run_table
-from futbol.colors import add_palette_arg, get_palette, set_palette, team_hex
+from futbol.colors import add_palette_arg, get_palette, is_ring, set_palette, team_hex
 from futbol.names import player_names
 from futbol.radar import L, W, excluded_track_ids, pitch_lines, project, colour_roles
 from futbol.stats import heatmap, smooth_track, track_distance
@@ -88,7 +88,7 @@ TEXT: dict[str, dict[str, str]] = {
         "col_avg": "Ort. hız (km/s)", "col_max": "En yüksek (km/s)", "col_sprint": "Sprint",
         "col_pass": "Pas ver.", "col_recv": "Pas al.", "col_lost": "Kayıp",
         "poss_cov": "Topun sahibi bilinen kare: %{cov} ({n} kare)",
-        "radar_cap": "{t} sn: oyuncular (takım rengi; sarı: hakem, gri: kaleci) ve top (turuncu, görüntü izdüşümü ≈)",
+        "radar_cap": "{t} sn: oyuncular (takım rengi; sarı: hakem, gri: kaleci, halka: atanmamış) ve top (turuncu, görüntü izdüşümü ≈)",
         "heat_cap": "Takım {t}: konum süresi (sn), 1 m hücre, ≈",
         "table_note": "{shown} iz gösteriliyor (≥ {min} sn). Hakem ve kaleci ('diğer') {other} iz tabloda yok. "
                       "Mesafe ve hız kamera hareketi + elle girilen homografiye dayanır (yaklaşık).",
@@ -119,7 +119,7 @@ TEXT: dict[str, dict[str, str]] = {
         "col_avg": "Avg speed (km/h)", "col_max": "Top speed (km/h)", "col_sprint": "Sprints",
         "col_pass": "Passes", "col_recv": "Received", "col_lost": "Lost",
         "poss_cov": "Frames with a known ball owner: {cov}% ({n} frames)",
-        "radar_cap": "{t} s: players (team colour; yellow: referee, grey: goalkeeper) and ball (orange, image projection ≈)",
+        "radar_cap": "{t} s: players (team colour; yellow: referee, grey: goalkeeper, ring: unassigned) and ball (orange, image projection ≈)",
         "heat_cap": "Team {t}: time spent (s), 1 m cells, ≈",
         "table_note": "{shown} tracks shown (≥ {min} s). {other} referee/goalkeeper ('other') tracks are not listed. "
                       "Distance and speed rely on camera motion plus hand-set homography (approximate).",
@@ -349,7 +349,11 @@ def radar_svg(d: dict[str, Any], run: Path,
             continue
         t = at.get((f0, i), d["team_of"].get(i, 2))
         col = team_hex(t, roles.get(i, ""))
-        dots.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="1.25" fill="{col}" stroke="#1f2933" stroke-width=".35"/>')
+        if is_ring(t, roles.get(i, "")):          # neutral "other" track: ring only
+            dots.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="1.25" fill="none" stroke="#1f2933" stroke-width=".9"/>'
+                        f'<circle cx="{px:.1f}" cy="{py:.1f}" r="1.25" fill="none" stroke="{col}" stroke-width=".5"/>')
+        else:
+            dots.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="1.25" fill="{col}" stroke="#1f2933" stroke-width=".35"/>')
     # ball: project the image point onto the pitch with the homography
     hom = read_run_table(run, "homography")
     bx = None

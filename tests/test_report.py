@@ -62,3 +62,4 @@ def test_build_report_refuses_one_file_name_for_two_languages(tmp_path):
     from futbol.report import build_report
     with pytest.raises(ValueError):
         build_report(tmp_path, out=tmp_path / "r.html")
+

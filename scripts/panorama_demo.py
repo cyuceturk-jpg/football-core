@@ -22,6 +22,7 @@ ap.add_argument("--start", type=float, default=7.6); ap.add_argument("--seconds"
 ap.add_argument("--fps", type=int, default=10); ap.add_argument("--width", type=int, default=960)
 ap.add_argument("--aspect", type=float, default=960 / 297, help="GIF width / height")
 ap.add_argument("--colors", type=int, default=64, help="GIF palette size (smaller file)")
+ap.add_argument("--denoise", type=float, default=2.0, help="Gaussian blur sigma (source px) before drawing; 0 = off")
 ap.add_argument("--config", default="configs/panorama.yaml")
 ap.add_argument("--video", type=Path, help="default: the video path in the run's report.json")
 ap.add_argument("--out", type=Path, default=Path("docs/media/demo.gif"))
@@ -59,6 +60,8 @@ for n, f in enumerate(frames_idx):
     if not ok:
         break
     im = cv2.cvtColor(im[y0:y1, x0:x1], cv2.COLOR_BGR2RGB)
+    if a.denoise:                          # sensor noise would change every pixel of every frame and bloat the GIF
+        im = cv2.GaussianBlur(im, (0, 0), a.denoise)
     for tid, b in boxes.get(f, []):
         c = team_rgb(team_at.get((f, tid), team_track.get(tid, 2)), roles.get(tid, ""))
         p1, p2 = (int(b[0]), int(b[1])), (int(b[2]), int(b[3]))

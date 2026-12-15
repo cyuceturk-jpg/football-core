@@ -210,25 +210,46 @@ def drift_m(H_pred: np.ndarray, H_key: np.ndarray, image_pts: np.ndarray, step: 
             "max_m": round(float(d.max()), 2)}
 
 
-def colour_roles(run_dir: str | Path) -> dict[int, str]:
-    """Role per track for marker colours: the detector's role where there is one; otherwise an "other" track
-    (team value 2) whose median pitch x lies inside a penalty area (16.5 m from a goal line) is called a goalkeeper
-    and any other "other" track a referee. A heuristic for drawing only (never used for statistics)."""
+PENALTY_DEPTH_M, PENALTY_HALF_WIDTH_M = 16.5, 20.16     # penalty area: 16.5 m from the goal line, 40.32 m wide
+
+
+def other_tracks(run_dir: str | Path) -> list[dict[str, Any]]:
+    """Every track whose team is "other" (2): id, detector role, mean pitch position, duration and goalkeeper-area share.
+
+    kind (what the colour logic does with it):
+      "referee"     the detector role is "referee"                      -> yellow
+      "goalkeeper"  the role is "goalkeeper", or the track spends > 50 % of its radar frames inside a penalty area -> grey
+      "unassigned"  anything else (role player / no role): not a referee, not a keeper -> neutral ring, never yellow/grey
+    """
     from futbol.io.sink import read_run_table
 
-    roles = dict(track_roles(read_run_table(run_dir, "tracks") or {}))
     teams, rad = read_run_table(run_dir, "teams"), read_run_table(run_dir, "radar")
-    if not teams or not rad:
-        return roles
-    xs: dict[int, list[float]] = {}
-    for tid, px in zip(rad["track_id"], rad["px"]):
-        xs.setdefault(int(tid), []).append(float(px))
-    for tid, team in zip(teams["track_id"], teams["team"]):
-        tid = int(tid)
-        if int(team) == 2 and tid not in roles and tid in xs:
-            m = float(np.median(xs[tid]))
-            roles[tid] = "goalkeeper" if (m < 16.5 or m > L - 16.5) else "referee"
-    return roles
+    roles = track_roles(read_run_table(run_dir, "tracks") or {})
+    if not teams:
+        return []
+    pos: dict[int, list[tuple[float, float, float]]] = {}
+    for t, tid, px, py in zip((rad or {}).get("t", []), (rad or {}).get("track_id", []), (rad or {}).get("px", []),
+                              (rad or {}).get("py", [])):
+        pos.setdefault(int(tid), []).append((float(t), float(px), float(py)))
+    out = []
+    for tid in sorted({int(i) for i, t in zip(teams["track_id"], teams["team"]) if int(t) == 2}):
+        pts = np.array(pos.get(tid, []), float).reshape(-1, 3)
+        in_box = (((pts[:, 1] < PENALTY_DEPTH_M) | (pts[:, 1] > L - PENALTY_DEPTH_M))
+                  & (np.abs(pts[:, 2] - W / 2) < PENALTY_HALF_WIDTH_M)) if len(pts) else np.zeros(0, bool)
+        share = float(in_box.mean()) if len(pts) else 0.0
+        role = roles.get(tid, "")
+        kind = "referee" if role == "referee" else "goalkeeper" if (role == "goalkeeper" or share > 0.5) else "unassigned"
+        out.append({"track_id": tid, "role": role or "-", "mean_px": float(pts[:, 1].mean()) if len(pts) else None,
+                    "mean_py": float(pts[:, 2].mean()) if len(pts) else None,
+                    "duration_s": float(pts[:, 0].max() - pts[:, 0].min()) if len(pts) else 0.0,
+                    "goal_area_share": share, "kind": kind})
+    return out
+
+
+def colour_roles(run_dir: str | Path) -> dict[int, str]:
+    """Role per "other" track for marker colours (see other_tracks): "referee" / "goalkeeper" / "unassigned".
+    Only these tracks need a role: team 0 / 1 markers use the palette team colour."""
+    return {r["track_id"]: r["kind"] for r in other_tracks(run_dir)}
 
 
 def build_radar(run_dir: str | Path, points_file: str | Path, margin_m: float = 2.0,
@@ -326,7 +347,7 @@ class RadarView:
 
     def draw_inset(self, cv2, img, rows: list[dict[str, Any]], team_of: dict[int, int],
                    roles: dict[int, str] | None = None) -> None:
-        from futbol.colors import get_palette, hex_to_rgb, team_rgb
+        from futbol.colors import get_palette, hex_to_rgb, is_ring, team_rgb
 
         pal = get_palette()
 
@@ -344,10 +365,14 @@ class RadarView:
             if not (-3 <= px <= L + 3 and -3 <= py <= W + 3):
                 continue
             tid = int(r["track_id"])
-            c = team_rgb(team_of.get(tid, -1), (roles or {}).get(tid, ""))
+            tm, role = team_of.get(tid, -1), (roles or {}).get(tid, "")
+            c = team_rgb(tm, role)
             p = (int(px * s + m), int(py * s + m))
-            cv2.circle(roi, p, 3, c, -1, cv2.LINE_AA)
-            cv2.circle(roi, p, 3, (0, 0, 0), 1, cv2.LINE_AA)
+            if is_ring(tm, role):                 # neutral "other" track: outline only
+                cv2.circle(roi, p, 3, c, 1, cv2.LINE_AA)
+            else:
+                cv2.circle(roi, p, 3, c, -1, cv2.LINE_AA)
+                cv2.circle(roi, p, 3, (0, 0, 0), 1, cv2.LINE_AA)
         cv2.putText(img, "radar (homography PROTOTYPE, estimated 4+ points)", (x0, y0 - 5),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1, cv2.LINE_AA)
 

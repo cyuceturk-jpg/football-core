@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 REFEREE_HEX = "#f2c200"
 KEEPER_HEX = "#9aa3ad"
+NEUTRAL_HEX = "#dfe6ea"     # "other" track that is neither referee nor goalkeeper: drawn as a ring, never filled
 OUTLINE_HEX = "#1f2933"
 
 
@@ -74,8 +75,14 @@ def team_hex(team: int, role: str = "") -> str:
     if team in pal.fill:
         return pal.fill[team]
     if team == 2:
-        return KEEPER_HEX if role == "goalkeeper" else REFEREE_HEX
+        # yellow ONLY for role referee, grey ONLY for goalkeeper; any other "other" track is neutral
+        return REFEREE_HEX if role == "referee" else KEEPER_HEX if role == "goalkeeper" else NEUTRAL_HEX
     return "#ebebeb"
+
+
+def is_ring(team: int, role: str = "") -> bool:
+    """True for the neutral marker (team "other" and neither referee nor goalkeeper): draw an outline only."""
+    return team == 2 and role not in ("referee", "goalkeeper")
 
 
 def team_rgb(team: int, role: str = "") -> tuple[int, int, int]:

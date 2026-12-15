@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from panorama_homography import make_model
 from futbol.io.sink import read_run_table
 from futbol.radar import colour_roles, excluded_track_ids, pitch_lines
-from futbol.colors import KEEPER_HEX, REFEREE_HEX, add_palette_arg, get_palette, set_palette, team_hex
+from futbol.colors import KEEPER_HEX, REFEREE_HEX, add_palette_arg, get_palette, is_ring, set_palette, team_hex
 
 ap = argparse.ArgumentParser()
 ap.add_argument("run", type=Path)
@@ -51,9 +51,13 @@ for k in range(int(a.seconds * a.fps)):
     im = base.copy(); d = ImageDraw.Draw(im)
     for i, x, y in by_frame.get(f, []):
         if -M <= x <= PL + M and -M <= y <= PW + M:
-            c = team_hex(team_at.get((f, i), 2), roles.get(i, ""))
+            tm = team_at.get((f, i), 2); c = team_hex(tm, roles.get(i, ""))
             cx, cy = px(x, y); r = 0.0125 * a.width
-            d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=c, outline="#1f2933", width=1)
+            if is_ring(tm, roles.get(i, "")):         # neutral "other" track: ring only, never yellow / grey
+                d.ellipse([cx - r, cy - r, cx + r, cy + r], outline="#1f2933", width=5)
+                d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=c, width=3)
+            else:
+                d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=c, outline="#1f2933", width=1)
     if f in ball_at:
         bx, by = model.to_pitch(np.array([[ball_at[f][0] + crop[0], ball_at[f][1] + crop[1]]], float))[0]
         if -M <= bx <= PL + M and -M <= by <= PW + M:
