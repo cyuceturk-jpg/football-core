@@ -1,7 +1,6 @@
 """Data-leak check: do our test clips come from matches in the fine-tuning dataset?
 
-The fine-tuning dataset (Roboflow football-players-detection, DFL Kaggle videos) and our test clips
-(broadcast footage) can come from the same source. If frames from the same match are in training, the test
+A public fine-tuning dataset and our test clips (broadcast footage) can come from the same source. If frames from the same match are in training, the test
 score comes out optimistic. Three signatures are compared:
 
   1. Scene (dHash, 64 bit): almost the same frame. Hamming <= 10 -> same scene (a certain leak).
