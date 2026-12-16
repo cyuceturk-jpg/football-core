@@ -16,7 +16,7 @@ Fixed-panorama clip: detection, tracking and teams (left), pitch radar (right), 
 
 <img src="docs/media/report.png" alt="One-page match report" width="600">
 
-[Sample report (interactive: click a player row for the heat map)](https://cyuceturk-jpg.github.io/football-core/sample_report.en.html)
+[Sample report (interactive: click a player row for the heat map)](https://cyuceturk-jpg.github.io/football-core/reports/sample_report.en.html)
 
 Team colours: `--palette kit` (default: A white, B navy, green pitch) or `--palette contrast` (A blue, B red).
 

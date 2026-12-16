@@ -16,7 +16,7 @@ Sabit panorama klibi: tespit, takip ve takımlar (solda), saha radarı (sağda) 
 
 <img src="docs/media/report.png" alt="Tek sayfalık maç raporu" width="600">
 
-[Örnek rapor (etkileşimli: ısı haritası için bir oyuncu satırına tıklayın)](https://cyuceturk-jpg.github.io/football-core/sample_report.tr.html)
+[Örnek rapor (etkileşimli: ısı haritası için bir oyuncu satırına tıklayın)](https://cyuceturk-jpg.github.io/football-core/reports/sample_report.tr.html)
 
 Takım renkleri: `--palette kit` (varsayılan: A beyaz, B lacivert, yeşil saha) veya `--palette contrast` (A mavi, B kırmızı).
 
