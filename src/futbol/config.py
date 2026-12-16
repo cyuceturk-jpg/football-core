@@ -115,6 +115,14 @@ class VizConfig:
 
 
 @dataclass
+class TeamVoteConfig:
+    """Temporal vote on the per-frame team label of a track (team_vote.py); used for drawing and team statistics."""
+    window_s: float = 1.0         # sliding window ±window_s; 0 = off (the stored team_frames labels are used)
+    switch_share: float = 0.7     # the label changes only if the opposite label holds more than this share of the window
+    overlap_iou: float = 0.3      # a colour sample whose box overlaps another box by more than this IoU is ignored
+
+
+@dataclass
 class OutputConfig:
     dir: str = "runs"
 
@@ -131,6 +139,7 @@ class Config:
     team: TeamConfig = field(default_factory=TeamConfig)
     ball: BallConfig = field(default_factory=BallConfig)
     viz: VizConfig = field(default_factory=VizConfig)
+    team_vote: TeamVoteConfig = field(default_factory=TeamVoteConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
 
     @classmethod

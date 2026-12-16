@@ -48,3 +48,11 @@ viz:
   smooth_s: 0.35           # Savitzky-Golay window in seconds; 0 = off (raw positions)
   fill_gap_frames: 5       # gaps up to this many frames are filled linearly when drawing
   ball_smooth_s: 0.0       # ball: not smoothed by default
+
+team_vote:
+  # Temporal vote on the per-frame team label of a track (futbol.team_vote). Colour samples of overlapping boxes
+  # (IoU > overlap_iou) are ignored; the label is the majority in ±window_s and changes only if the other label
+  # holds more than switch_share of the window. Manual overrides (team_overrides, ...) keep priority. window_s 0 = off.
+  window_s: 1.0
+  switch_share: 0.7
+  overlap_iou: 0.3

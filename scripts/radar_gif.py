@@ -5,7 +5,9 @@ RUN_DIR needs the radar (panorama_radar.py), team_frames, appearance and ball ta
 their team (--palette contrast|kit); referee yellow, goalkeeper grey (see radar.colour_roles). The ball is drawn only where it was detected and not flagged
 suspicious; its pitch position comes from the points file's model. Pitch size comes from the points file.
 Drawing only: player positions are smoothed in time (the `viz:` block of --config: smooth_s window in seconds, 0 = raw;
-fill_gap_frames; ball_smooth_s, default 0). The statistics read the raw radar table and are not affected. Markers are
+fill_gap_frames; ball_smooth_s, default 0). The team colour of a marker is a temporal vote per track (the `team_vote:` block;
+futbol.team_vote: overlapping boxes ignored, +-1 s majority, hysteresis; --no-vote = stored labels; manual overrides win).
+The statistics read the raw radar table and are not affected. Markers are
 drawn 3x oversampled with a thin dark contour and slightly transparent, so players standing close stay distinguishable."""
 import argparse, sys
 from pathlib import Path
@@ -20,6 +22,7 @@ from futbol.config import Config
 from futbol.io.sink import read_run_table
 from futbol.radar import colour_roles, excluded_track_ids, pitch_lines
 from futbol.smoothing import smooth_tracks
+from futbol.team_vote import team_frames_voted
 from futbol.colors import KEEPER_HEX, REFEREE_HEX, add_palette_arg, get_palette, hex_to_rgb, is_ring, set_palette, team_hex
 
 ap = argparse.ArgumentParser()
@@ -29,6 +32,7 @@ ap.add_argument("--fps", type=int, default=10); ap.add_argument("--width", type=
 ap.add_argument("--config", default="configs/panorama.yaml"); ap.add_argument("--points", default="configs/homography/panorama.yaml")
 ap.add_argument("--out", type=Path, default=Path("docs/media/radar.gif"))
 ap.add_argument("--smooth-s", type=float, help="override viz.smooth_s of the config (0 = raw positions)")
+ap.add_argument("--no-vote", action="store_true", help="draw the stored per-frame team labels (no temporal vote)")
 ap.add_argument("--colors", type=int, default=64, help="GIF palette size")
 add_palette_arg(ap)
 a = ap.parse_args(); set_palette(a.palette); pal = get_palette()
@@ -41,8 +45,13 @@ radar, tf, ball = (read_run_table(a.run, k) for k in ("radar", "team_frames", "b
 roles = colour_roles(a.run)          # goalkeeper grey, referee yellow
 excluded = excluded_track_ids(a.run)
 fps_src = max(radar["frame"]) / max(radar["t"])                      # source frames per second
+cfg = Config.load(a.config); viz, vote = cfg.viz, cfg.team_vote
+if a.no_vote:
+    vote.window_s = 0.0
+voted = team_frames_voted(a.run, vote.window_s, vote.switch_share, vote.overlap_iou)   # None = off / no data
+if voted is not None:                                                # drawing uses the voted labels (overrides kept)
+    tf = voted
 team_at = {(f, i): t for f, i, t in zip(tf["frame"], tf["track_id"], tf["team"])}
-viz = Config.load(a.config).viz
 smooth_s = viz.smooth_s if a.smooth_s is None else a.smooth_s
 keep = [k for k, i in enumerate(radar["track_id"]) if int(i) not in excluded]
 by_frame = smooth_tracks([radar["frame"][k] for k in keep], [radar["track_id"][k] for k in keep],

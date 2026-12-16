@@ -102,7 +102,7 @@ def _draw_heat(cv2, h: np.ndarray, title: str, px_per_m: int = 6) -> np.ndarray:
 
 
 def compute_stats(run_dir: str | Path, smooth_s: float = 1.0, min_track_s: float = 2.0,
-                  images: bool = True) -> dict[str, Any]:
+                  images: bool = True, team_vote=None) -> dict[str, Any]:
     import cv2
 
     run_dir = Path(run_dir)
@@ -113,7 +113,14 @@ def compute_stats(run_dir: str | Path, smooth_s: float = 1.0, min_track_s: float
         raise SystemExit("radar table missing: run futbol-radar first")
     from futbol.overrides import apply_team_frames
 
-    tf = apply_team_frames(run_dir, read_run_table(run_dir, "team_frames"))   # goalkeeper / referee lists -> "other"
+    tf = None
+    if team_vote is not None and team_vote.window_s > 0:     # opt-in: temporal vote on the labels (futbol.team_vote)
+        from futbol.team_vote import team_frames_voted
+
+        tf = team_frames_voted(run_dir, team_vote.window_s, team_vote.switch_share, team_vote.overlap_iou)
+    if tf is None:
+        tf = read_run_table(run_dir, "team_frames")
+    tf = apply_team_frames(run_dir, tf)   # goalkeeper / referee lists -> "other"
     team_at = {(f, tid): tm for f, tid, tm in zip(tf["frame"], tf["track_id"], tf["team"])} if tf else {}
 
     tid = np.array(radar["track_id"])
@@ -183,10 +190,17 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description="Approximate distance and heat map from the radar")
     p.add_argument("run", type=Path)
     p.add_argument("--smooth-s", type=float, default=1.0)
+    p.add_argument("--config", type=Path, help="use the team_vote: block of this config (temporal vote on the "
+                   "team labels; futbol.team_vote); without it the stored team_frames labels are used")
     add_palette_arg(p)
     a = p.parse_args(argv)
     set_palette(a.palette)
-    print(json.dumps(compute_stats(a.run, a.smooth_s), ensure_ascii=False, indent=2))
+    vote = None
+    if a.config:
+        from futbol.config import Config
+
+        vote = Config.load(a.config).team_vote
+    print(json.dumps(compute_stats(a.run, a.smooth_s, team_vote=vote), ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
