@@ -79,6 +79,26 @@ def test_video_source_reads_all_frames(clip, hwaccel):
     assert ts == sorted(ts)
 
 
+def test_video_source_falls_back_to_software_when_hw_device_fails(clip, monkeypatch):
+    """Linux CI runners list `cuda` but cannot create the device (PermissionError: Operation not permitted)."""
+    import av
+    import futbol.device
+    import futbol.io.source as source
+
+    monkeypatch.setattr(futbol.device, "select_hwaccel", lambda: "cuda")
+    real_open = source.av.open
+
+    def open_failing(path, *args, hwaccel=None, **kwargs):
+        if hwaccel is not None:
+            raise av.error.PermissionError(1, "Operation not permitted")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(source.av, "open", open_failing)
+    with VideoFileSource(clip, hwaccel=True) as src:
+        assert src.info.hwaccel is None
+        assert len(list(src)) == 100
+
+
 def test_video_source_downscale_and_limit(clip):
     with VideoFileSource(clip, work_width=320, hwaccel=False, max_seconds=2.0) as src:
         frames = list(src)

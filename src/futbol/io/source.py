@@ -49,6 +49,34 @@ def _even(x: float) -> int:
     return max(2, int(round(x / 2)) * 2)
 
 
+def _open_container(path: Path, hw) -> "av.container.InputContainer | None":
+    """Open with a hardware decoder; None if the device cannot be used.
+
+    `hwdevices_available()` lists the device types the FFmpeg build knows, not the devices the machine
+    has. On a Linux machine without a usable GPU (a CI runner, a container) the PyAV wheel still lists
+    `cuda`, and creating the device raises (e.g. PermissionError: Operation not permitted) even with
+    allow_software_fallback. So the hardware path is probed by decoding one frame, and any FFmpeg or OS
+    error means: use the software decoder.
+    """
+    if hw is None:
+        container = av.open(str(path))
+        container.streams.video[0].thread_type = "AUTO"
+        return container
+    try:
+        container = av.open(str(path), hwaccel=hw)
+    except (av.error.FFmpegError, OSError):
+        return None
+    try:
+        stream = container.streams.video[0]
+        stream.thread_type = "AUTO"  # must be set before the codec opens (the probe below opens it)
+        next(iter(container.decode(stream)), None)
+        container.seek(0)
+    except (av.error.FFmpegError, OSError):
+        container.close()
+        return None
+    return container
+
+
 class VideoFileSource:
     """Read frames from a file as a stream with PyAV.
 
@@ -81,9 +109,12 @@ class VideoFileSource:
 
                 hw = HWAccel(hw_name, allow_software_fallback=True)
 
-        self._container = av.open(str(self.path), hwaccel=hw) if hw else av.open(str(self.path))
+        self._container = _open_container(self.path, hw)
+        if hw and self._container is None:
+            # The hardware device could not be created (see _open_container): software decoding.
+            hw = hw_name = None
+            self._container = _open_container(self.path, None)
         self._stream = self._container.streams.video[0]
-        self._stream.thread_type = "AUTO"
 
         w, h = self._stream.codec_context.width, self._stream.codec_context.height
         if work_width and work_width < w:
