@@ -16,6 +16,8 @@ Sabit panorama klibi: tespit, takip ve takımlar (solda), saha radarı (sağda) 
 
 <img src="docs/media/report.png" alt="Tek sayfalık maç raporu" width="600">
 
+[Örnek rapor (etkileşimli: ısı haritası için bir oyuncu satırına tıklayın)](docs/sample_report.tr.html)
+
 Takım renkleri: `--palette kit` (varsayılan: A beyaz, B lacivert, yeşil saha) veya `--palette contrast` (A mavi, B kırmızı).
 
 Yüz tanıma yok, oyuncu kimliği yok: oyuncular iz olarak izlenir, yalnız konum ve forma rengiyle ayrılır.
