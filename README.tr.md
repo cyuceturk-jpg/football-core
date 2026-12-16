@@ -17,7 +17,7 @@ Sabit panorama klibi: tespit, takip ve takımlar (solda), saha radarı (sağda) 
 
 ![Saha radarı](docs/media/radar.gif)
 
-<img src="docs/media/report.png" alt="Tek sayfalık maç raporu" width="600">
+<img src="docs/media/report.png" alt="Match report (panorama)" width="900">
 
 [Örnek rapor (etkileşimli: ısı haritası için bir oyuncu satırına tıklayın)](https://cyuceturk-jpg.github.io/football-core/reports/sample_report.tr.html)
 

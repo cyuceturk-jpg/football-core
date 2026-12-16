@@ -17,7 +17,7 @@ Fixed-panorama clip: detection, tracking and teams (left), pitch radar (right), 
 
 ![Pitch radar](docs/media/radar.gif)
 
-<img src="docs/media/report.png" alt="One-page match report" width="600">
+<img src="docs/media/report.png" alt="Match report (panorama)" width="900">
 
 [Sample report (interactive: click a player row for the heat map)](https://cyuceturk-jpg.github.io/football-core/reports/sample_report.en.html)
 
