@@ -107,6 +107,14 @@ class BallConfig:
 
 
 @dataclass
+class VizConfig:
+    """Drawing only (radar GIF): temporal smoothing of the radar positions. Statistics never use it."""
+    smooth_s: float = 0.35        # smoothing window of player positions in seconds; 0 = raw positions
+    fill_gap_frames: int = 5      # gaps up to this many frames are filled linearly when drawing
+    ball_smooth_s: float = 0.0    # the ball is a fast, small object: 0 = not smoothed (keep it 0 or very small)
+
+
+@dataclass
 class OutputConfig:
     dir: str = "runs"
 
@@ -122,6 +130,7 @@ class Config:
     tracker: TrackerConfig = field(default_factory=TrackerConfig)
     team: TeamConfig = field(default_factory=TeamConfig)
     ball: BallConfig = field(default_factory=BallConfig)
+    viz: VizConfig = field(default_factory=VizConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
 
     @classmethod

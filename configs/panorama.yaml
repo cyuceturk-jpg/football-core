@@ -41,3 +41,10 @@ tracker:
   lost_seconds: 3.0
   high_conf: 0.5
   activation: 0.5
+
+viz:
+  # Drawing only (scripts/radar_gif.py): short temporal smoothing of the radar positions so markers do not shake.
+  # Distance, speed, sprints and passes read the raw radar table and are not affected.
+  smooth_s: 0.35           # Savitzky-Golay window in seconds; 0 = off (raw positions)
+  fill_gap_frames: 5       # gaps up to this many frames are filled linearly when drawing
+  ball_smooth_s: 0.0       # ball: not smoothed by default
