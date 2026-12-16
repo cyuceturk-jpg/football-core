@@ -1,6 +1,6 @@
 # Third-party notices
 
-futbol-core is licensed under Apache-2.0 (see LICENSE). It depends on the following
+football-core is licensed under Apache-2.0 (see LICENSE). It depends on the following
 software; each is used under its own licence. Versions are the ones pinned or tested
 (12.12.2026).
 
@@ -17,7 +17,7 @@ software; each is used under its own licence. Versions are the ones pinned or te
 
 ## FFmpeg inside the binary wheels
 
-PyAV and OpenCV wheels bundle FFmpeg, which may include libx264 (GPL). futbol-core does not
+PyAV and OpenCV wheels bundle FFmpeg, which may include libx264 (GPL). football-core does not
 distribute any wheel or binary: you install them from PyPI, under their own terms. Only the
 source code here (Apache-2.0) is distributed. If you redistribute a build, check the licence of
 the FFmpeg inside your wheels.

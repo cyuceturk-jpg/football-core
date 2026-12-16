@@ -1,4 +1,4 @@
-# Tests for futbol-core. Runs the model-free test suite on every push and pull request.
+# Tests for football-core. Runs the model-free test suite on every push and pull request.
 # Tests marked "slow" need real RF-DETR weights and clips; they are skipped in CI.
 name: tests
 

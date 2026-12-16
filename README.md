@@ -1,4 +1,4 @@
-# futbol-core
+# football-core
 
 [Türkçe](README.tr.md)
 

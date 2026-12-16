@@ -1,5 +1,5 @@
 [project]
-name = "futbol-core"
+name = "football-core"
 version = "0.0.1"
 description = "Single-camera football analytics: streaming detection, tracking, teams, radar and heat maps"
 license = "Apache-2.0"

@@ -1,4 +1,4 @@
-# futbol-core
+# football-core
 
 [English](README.md)
 
