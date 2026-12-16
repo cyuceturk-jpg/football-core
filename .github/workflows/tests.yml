@@ -23,12 +23,7 @@ jobs:
           pip install -e ".[models,dev]" --extra-index-url https://download.pytorch.org/whl/cpu
       - name: Check that no AGPL/GPL package is installed
         run: |
-          pip install pip-licenses
-          pip-licenses --format=csv | tee licenses.csv
-          # ("! cmd" does not fail a step under "set -e", so use explicit checks)
-          if grep -E 'GNU Affero|AGPL|GNU General Public License v3' licenses.csv; then
-            echo "AGPL/GPL-3.0 package found"; exit 1
-          fi
-          if pip show ultralytics >/dev/null 2>&1; then echo "ultralytics must not be installed"; exit 1; fi
+          # Looks at licence metadata only (full licence texts embedded by some wheels, e.g. SciPy, are not searched)
+          python scripts/check_licenses.py
       - name: Run tests
         run: pytest -m "not slow" -q
