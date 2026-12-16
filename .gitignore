@@ -47,3 +47,7 @@ labels/
 .ruff_cache/
 .vscode/
 .idea/
+
+# Private local scripts
+scripts/ozsoy_run.py
+scripts/ozsoy_preview_video.py
