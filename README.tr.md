@@ -1,5 +1,8 @@
 # football-core
 
+[![tests](https://github.com/cyuceturk-jpg/football-core/actions/workflows/tests.yml/badge.svg)](https://github.com/cyuceturk-jpg/football-core/actions/workflows/tests.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 [English](README.md)
 
 Tek kameralı futbol analitiği. Bir maç ya da antrenman videosunu okur; kare başına tablolar (oyuncu, top, takım), saha radarı, ısı haritaları, paslar ve tek sayfalık HTML rapor üretir. Video akış olarak işlenir, uzun kliplerde bellek sabit kalır.

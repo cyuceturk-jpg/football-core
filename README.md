@@ -1,5 +1,8 @@
 # football-core
 
+[![tests](https://github.com/cyuceturk-jpg/football-core/actions/workflows/tests.yml/badge.svg)](https://github.com/cyuceturk-jpg/football-core/actions/workflows/tests.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 [Türkçe](README.tr.md)
 
 Single-camera football analytics. It reads a match or training video and writes per-frame tables (players, ball, teams), a pitch radar, heat maps, passes and a one-page HTML report. Video is processed as a stream, so memory stays flat on long clips.
